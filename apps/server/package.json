@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "storage:init": "tsx --env-file-if-exists=../../.env src/scripts/storage-init.ts",
-    "storage:smoke": "tsx --env-file-if-exists=../../.env src/scripts/storage-smoke.ts"
+    "storage:smoke": "tsx --env-file-if-exists=../../.env src/scripts/storage-smoke.ts",
+    "seed:tables": "tsx --env-file-if-exists=../../.env src/scripts/seed-tables.ts"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

@@ -1,7 +1,9 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // The CLI is bundled too so it can run in the production container:
+  //   docker compose exec app node dist/seed-tables.js --count 25 --base-url https://...
+  entry: { index: 'src/index.ts', 'seed-tables': 'src/scripts/seed-tables.ts' },
   format: ['esm'],
   target: 'node22',
   platform: 'node',

@@ -8,3 +8,7 @@ packages:
 # slow node-gyp source build on every install.
 onlyBuiltDependencies:
   - esbuild
+
+# better-sqlite3 ships prebuilt binaries; its source build is never needed.
+ignoredBuiltDependencies:
+  - better-sqlite3

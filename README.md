@@ -17,6 +17,13 @@ pnpm dev                            # server :3000, web :5173
 ```
 Open http://localhost:5173 for the status page. `pnpm storage:smoke` checks the storage end to end.
 
+## Create the tables (QR links)
+```bash
+pnpm seed:tables --count 25 --extra "Head table"   # safe to re-run; existing codes never change
+pnpm seed:tables --list                           # show every table and its link
+```
+Each table gets a random code; its QR points to `/t/<code>`. Use `--base-url https://<your-domain>` for the final cards and `--csv links.csv` to export the links.
+
 ## Test on a real phone
 1. Connect the phone to the same Wi-Fi as your laptop.
 2. `pnpm lan-ip`, then set `S3_PUBLIC_ENDPOINT=http://<that-ip>:9000` in `.env` and restart `pnpm dev`.

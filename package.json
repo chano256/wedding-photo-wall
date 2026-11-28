@@ -15,6 +15,7 @@
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "storage:init": "pnpm --filter @wedding/server storage:init",
     "storage:smoke": "pnpm --filter @wedding/server storage:smoke",
-    "lan-ip": "node scripts/lan-ip.mjs"
+    "lan-ip": "node scripts/lan-ip.mjs",
+    "seed:tables": "pnpm --filter @wedding/server seed:tables"
   }
 }
