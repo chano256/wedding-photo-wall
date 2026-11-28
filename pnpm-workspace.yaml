@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm 10 blocks dependency build scripts unless listed here.
+# better-sqlite3 is deliberately NOT listed: it ships prebuilt binaries for Windows, macOS and
+# Linux (glibc and musl), so no compiler toolchain is needed. Allowing its script would force a
+# slow node-gyp source build on every install.
+onlyBuiltDependencies:
+  - esbuild

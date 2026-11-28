@@ -1,0 +1,57 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { Hono } from 'hono';
+import type { Config } from './config';
+import type { DB } from './db';
+import type { Logger } from './logger';
+import { healthRoutes } from './routes/health';
+import type { Storage } from './storage';
+
+export interface AppDeps {
+  config: Pick<Config, 'WEB_DIST_DIR' | 'APP_VERSION'>;
+  db: DB;
+  storage: Storage;
+  logger: Logger;
+  startedAt?: number;
+}
+
+export function createApp({ config, db, storage, logger, startedAt = Date.now() }: AppDeps) {
+  const app = new Hono();
+
+  app.use('*', async (c, next) => {
+    const start = performance.now();
+    await next();
+    if (c.req.path === '/api/health/live') return;
+    const fields = {
+      method: c.req.method,
+      path: c.req.path,
+      status: c.res.status,
+      ms: Math.round(performance.now() - start),
+    };
+    if (c.req.path.startsWith('/api')) logger.info(fields, 'request');
+    else logger.debug(fields, 'request');
+  });
+
+  app.onError((err, c) => {
+    logger.error({ err }, 'unhandled error');
+    return c.json({ error: 'internal_error' }, 500);
+  });
+
+  app.route('/api/health', healthRoutes({ db, storage, version: config.APP_VERSION, startedAt }));
+
+  // Anything else under /api is a JSON 404 (never the SPA shell).
+  app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));
+
+  // Serve the built Vue app (production / Docker). In development Vite serves it instead.
+  const webDist = config.WEB_DIST_DIR ? path.resolve(config.WEB_DIST_DIR) : undefined;
+  if (webDist && fs.existsSync(path.join(webDist, 'index.html'))) {
+    // serveStatic expects a root relative to the working directory.
+    const root = path.relative(process.cwd(), webDist) || '.';
+    app.use('/*', serveStatic({ root }));
+    // SPA fallback so deep links like /t/<code> and /display load the app.
+    app.get('*', serveStatic({ root, path: 'index.html' }));
+  }
+
+  return app;
+}

@@ -1,0 +1,20 @@
+{
+  "name": "wedding-photo-wall",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QR-powered live photo/video wall for our wedding reception",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @wedding/server --filter @wedding/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "check": "pnpm typecheck && pnpm test && pnpm build",
+    "storage:init": "pnpm --filter @wedding/server storage:init",
+    "storage:smoke": "pnpm --filter @wedding/server storage:smoke",
+    "lan-ip": "node scripts/lan-ip.mjs"
+  }
+}
