@@ -1,0 +1,209 @@
+# Wedding Live Photo Wall: Project Plan
+
+Single source of truth for scope, decisions, architecture, build order and the day-of runbook. Update this file as decisions change.
+
+**Owner:** Allan
+**Wedding date:** TBD (about 4 months from late Nov 2026)
+**Expected guests:** ~100, plan for 200 max
+
+---
+
+## 1. Goal
+
+Every table has a printed QR card. Guests scan it with their phone camera (no app, no account), take or pick a photo or a short video, and after approval it appears on the venue screen in a looping display, mixed with our own curated photos and videos. Everything is saved to our own storage so we wake up the next day with hundreds of candid moments.
+
+## 2. Scope
+
+### In scope
+- Guest upload page (photos, videos up to 10 seconds), reached via per-table QR codes
+- Moderation: nothing is shown until approved
+- Display page for the venue screen: loop of approved guest media interleaved with featured (our own) media
+- Admin page: moderate, upload featured media, pause uploads, tune the loop
+- Printable table QR cards
+- Full export of everything after the wedding
+
+### Out of scope
+- Payments or mobile money integration of any kind
+- Guest accounts, comments, likes
+
+## 3. Key decisions
+
+| Area | Decision |
+|---|---|
+| Approach | Build and test fully locally first; touch Cloudflare only after local tests pass |
+| Language | TypeScript on Node (current LTS) |
+| Backend | Hono (with `@hono/node-server`), `better-sqlite3`, plain SQL migrations, `zod` for validation |
+| Frontend | Vue 3 + Vite + Tailwind, three views: upload, admin, display |
+| Database | SQLite in WAL mode (no Redis, no database server) |
+| Job queue | A `jobs` table polled by a worker loop (video transcoding) |
+| Storage | S3-compatible object storage: RustFS locally (MinIO's community edition is discontinued), Cloudflare R2 in production, selected by environment config |
+| Uploads | Direct from phone to storage via presigned PUT URLs; the server never proxies file bytes |
+| Live updates | Display polls the server every ~5 seconds (no WebSockets) |
+| Video | Max 10 seconds, max ~30 MB, transcoded to H.264 720p for the display |
+| Moderation | Mandatory approval before anything appears (photos can optionally be auto-approved via a setting) |
+| Packaging | Docker Compose |
+| Repo layout | pnpm workspaces: `apps/server`, `apps/web`, `packages/shared` |
+| Hosting (later) | Existing DigitalOcean server, Cloudflare in front |
+
+## 4. Architecture
+
+```
+Guest phone --(scan QR: /t/{tableCode})--> Vue upload page
+        |                                      |
+        | 1. POST /api/uploads/init  --------> Hono API --- SQLite
+        | <-- presigned PUT URL + mediaId        |
+        | 2. PUT file ------------------------> Object storage (RustFS / R2)
+        | 3. POST /api/uploads/:id/complete --> Hono API
+                                                 |
+                                   jobs table -> Worker (ffprobe, ffmpeg, thumbnails)
+
+Venue screen (Chrome kiosk) --> /display --poll--> GET /api/display/playlist
+Admin helper's phone        --> /admin/{secret}  --> approve / hide / featured / settings
+```
+
+## 5. Data model (SQLite)
+
+**seating_tables**: `id`, `code` (short unguessable string used in the QR), `label` (e.g. "Table 7"), `created_at`
+
+**media**
+- `id` (ULID), `seating_table_id` (nullable only for featured media), `device_id`
+- `kind`: `photo` | `video`
+- `status`: `uploading` | `processing` | `pending` | `approved` | `hidden` | `rejected`
+  - Lifecycle: photo `uploading -> pending`; video `uploading -> processing -> pending`; then `pending -> approved | hidden | rejected`
+- `is_featured` (bool), `caption` (nullable), `pinned_at` (nullable)
+- `raw_key`, `web_key`, `thumb_key` (object storage keys)
+- `size_bytes`, `duration_ms`, `width`, `height`
+- `created_at`, `approved_at`
+
+**settings** (`key`, `value`): `uploads_paused`, `auto_approve_photos`, `featured_every_n` (default 4), `photo_seconds` (default 8)
+
+**jobs**: `id`, `media_id`, `type`, `state` (`queued` | `running` | `done` | `failed`), `attempts`, `error`, `updated_at`
+
+## 6. API sketch
+
+### Guest
+- `GET /t/:code`: upload page (validates the table code)
+- `POST /api/uploads/init`: body `{ tableCode, kind, contentType, sizeBytes }`; checks pause switch and rate limits; returns `{ mediaId, uploadUrl }`
+- `POST /api/uploads/:id/complete`: verifies the object exists (HEAD), checks size, creates a processing job (videos) or marks `pending` (photos)
+
+### Admin (secret path plus passcode, signed cookie session)
+- `GET /api/admin/media?status=pending|approved|hidden`
+- `POST /api/admin/media/:id/approve` and `/hide`
+- `POST /api/admin/featured/init` and `/complete`: same flow as guest upload, `is_featured = true`, skips moderation
+- `POST /api/admin/media/:id/pin`: show next
+- `GET/PATCH /api/admin/settings`
+
+### Display
+- `GET /api/display/playlist?cursor=...`: ordered playlist with short-lived presigned GET URLs
+
+## 7. Behaviour details
+
+### Upload flow
+1. Client resizes photos to about 1600px (JPEG) before upload (`browser-image-compression` or canvas).
+2. For video, the client reads metadata and rejects clips over 10s, with a friendly message.
+3. Client PUTs the file straight to storage, then calls `complete`.
+4. **The client is never trusted.** After upload the server re-checks size (HEAD) and, for video, duration and codec (ffprobe). Violations are deleted and marked `rejected`.
+5. Show clear progress, retry on failure, and a "thank you" state. One tap to upload another.
+
+### Video processing
+- Worker downloads the original, runs ffprobe, transcodes to H.264 720p (stripped audio is fine for the display), and makes a poster thumbnail.
+- iPhone HEVC `.mov` files must be tested early; this is the most likely source of surprises.
+- A video enters the moderation queue (`pending`) only after processing succeeds, so anything an admin can approve is always playable.
+
+### Display loop
+- Server builds the playlist: approved guest items (newest prioritised, older ones cycling) interleaved with featured items at 1 featured per N guest items (default N = 4).
+- **Before any guest media exists, the loop shows featured items only**, so the screen is never empty.
+- Pinned items jump to the front once.
+- Client preloads the next 2-3 items and caches loaded media. If polling fails, it keeps looping what it has.
+- Photos show for about 8s; videos play to the end, muted, `playsinline`.
+- Browser launched in kiosk mode with autoplay allowed; OS sleep and updates disabled.
+
+### Resilience and security
+- **Do not rate-limit by IP alone**: guests share one router/carrier IP. Limit per device (cookie ID), for example 30 uploads per 10 minutes, with a generous per-IP ceiling.
+- Content-type allowlist; random object keys; private bucket; presigned GET URLs expire (hours, not days).
+- Global "pause uploads" switch.
+- Admin protected by a long secret URL plus passcode.
+- SQLite backed up every few minutes (`.backup`) to a local volume and, in production, to a `backups/` prefix in storage.
+- Structured logging, plus Sentry (free tier) in production.
+
+## 8. Local development
+
+- `docker compose up --build` starts the app and RustFS. The app creates the bucket and applies CORS on startup when `S3_AUTO_CREATE_BUCKET=true`.
+- For day-to-day work run `docker compose up storage` plus `pnpm dev` (server on :3000, Vite on :5173 with an `/api` proxy).
+- Env vars select the storage: `S3_ENDPOINT` (server to storage), `S3_PUBLIC_ENDPOINT` (what phones use; baked into presigned URLs), `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`. Moving to R2 only changes these values. `pnpm storage:smoke` verifies any backend end to end.
+- Real-phone testing: phones on the same Wi-Fi open `http://<laptop-LAN-IP>:<port>/t/<code>`. Generate QR codes pointing at that address during development.
+- Keep to the standard file-picker with `capture`; avoid APIs that need a secure context, since local testing uses plain HTTP.
+- Seed script: creates tables, sample featured media, and fake guest uploads.
+
+## 9. Testing plan
+
+**Devices:** at least one iPhone and one low-end Android, on the real router Wi-Fi.
+
+**Load (k6 or similar):** 200 simulated guests, 3-5 uploads each over 10 minutes, with a burst scenario where 50 upload at once. Targets: no failed uploads, playlist updates within about 10s of approval, server memory stays flat.
+
+**Chaos tests:**
+- Kill the app container mid-upload, then confirm recovery
+- Drop the network on the display machine for 5 minutes (loop continues, catches up after)
+- Restart the worker mid-transcode (job resumes)
+- Fill storage quota, upload a corrupt video, upload a 60s video
+
+**Acceptance criteria:** a guest can go from scan to "uploaded" in under 15 seconds on a normal connection; an admin can approve an item in two taps; the display runs 4 hours unattended with no leaks or freezes.
+
+## 10. Cloudflare and deployment (only after local tests pass)
+
+1. Create the R2 bucket (private); add a CORS rule allowing `PUT`/`GET` from the production domain
+2. Create an R2 API token scoped to that bucket
+3. Buy the domain and point it through Cloudflare
+4. Deploy the Compose stack to DigitalOcean with HTTPS
+5. Repeat the upload, video and load tests against real R2, from phones on mobile data and on the router
+6. Confirm a full export works before the wedding
+
+## 11. Venue and day-of
+
+- 4G/5G router plus a data bundle (plan for 10-20 GB) and a backup SIM from a second network; the Wi-Fi name and password go on the table cards
+- Display machine: a laptop or mini PC running Chrome in kiosk mode, power plugged in, sleep off, a spare cable ready
+- **Roles:** one friend owns `/admin` (moderation), one owns the screen and hardware. Allan touches nothing on the day.
+- **Runbook (one page):** URLs, passcodes, what to do if the screen freezes, if the internet drops, if uploads stall. Fallback: the official photographer still covers everything.
+- Test the whole setup at the venue beforehand if allowed
+
+## 12. Timeline
+
+| Phase | Work | Done when |
+|---|---|---|
+| 1 | Repo, Docker Compose, local S3 storage, SQLite schema | **Done** (see docs/HANDOFF.md) |
+| 2 | Upload slice on real phones | Photo scan-to-storage works on LAN |
+| 3 | Admin moderation and featured media | Approve/hide/pause work |
+| 4 | Display loop | Interleaved loop runs smoothly |
+| 5 | Video pipeline | iPhone clip plays on display |
+| 6 | Hardening and backups | Rate limits and validation in place |
+| 7 | Local load and chaos testing | All acceptance criteria met |
+| 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain |
+| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified |
+| 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this |
+| 11 | Buffer, runbook, role briefing | Everyone knows their job |
+
+## 13. After the wedding
+
+- Export all media from storage to a personal drive and a second backup
+- Keep the app live for a few days so guests can finish uploading, then pause uploads
+- Shut down the server and storage once the export is verified
+
+## 14. Open items
+
+- [ ] Venue screen setup (projector or TV, and what drives it)
+- [ ] Wedding date and number of tables
+- [ ] Domain name
+- [ ] Who runs admin and who runs the screen on the day
+- [ ] Curate the featured photos and videos (aim for about 30-60 items)
+- [ ] Decide whether photos are auto-approved or all media is manually moderated
+
+## 15. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Venue internet fails | Dedicated router plus a second SIM; display keeps looping cached media; official photographer as backup |
+| HEVC iPhone videos won't play | Transcode to H.264; test early with real clips |
+| Inappropriate uploads | Mandatory approval, pause switch, trusted admin helper |
+| Display freezes | Kiosk mode, spare machine, runbook, polling that tolerates failure |
+| Storage or bandwidth limits | Client-side compression, size caps, check R2 limits before launch |
+| Scope creep | Feature freeze 3 weeks before the wedding |
