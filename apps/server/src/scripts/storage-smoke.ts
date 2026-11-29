@@ -29,6 +29,7 @@ const key = `smoke/${Date.now()}.txt`;
 const body = `wedding smoke test ${new Date().toISOString()}`;
 const contentType = 'text/plain';
 let putUrl = '';
+let putCorsHeader: string | null = null;
 
 console.log(`server endpoint : ${config.S3_ENDPOINT ?? '(aws default)'}`);
 console.log(`public endpoint : ${config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT ?? '(aws default)'}`);
@@ -41,8 +42,23 @@ await step('bucket reachable / created', async () => {
 
 await step('presigned PUT upload', async () => {
   putUrl = await storage.presignPut(key, contentType, 120);
-  const res = await fetch(putUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body });
+  // Send an Origin like a browser would, so we can see whether the real response carries CORS headers.
+  const res = await fetch(putUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': contentType, Origin: 'http://phone.example.test' },
+    body,
+  });
   if (!res.ok) throw new Error(`PUT returned ${res.status} ${await res.text()}`);
+  putCorsHeader = res.headers.get('access-control-allow-origin');
+});
+
+await step('CORS header on the real PUT response', async () => {
+  // Browsers judge the upload by THIS response, not only by the preflight. Without it the
+  // upload succeeds on the server but the page reports a network error.
+  if (!putCorsHeader) {
+    return { status: 'WARN', detail: 'missing: browser uploads would be reported as failed. Check the storage CORS setting.' };
+  }
+  return { detail: `allow-origin=${putCorsHeader}` };
 });
 
 await step('HEAD reports the right size', async () => {
@@ -51,6 +67,12 @@ await step('HEAD reports the right size', async () => {
   const expected = Buffer.byteLength(body);
   if (info.size !== expected) throw new Error(`size ${info.size} != ${expected}`);
   return { detail: `${info.size} bytes` };
+});
+
+await step('can read the first bytes of an object', async () => {
+  const head = await storage.readStart(key, 8);
+  const expected = Buffer.from(body).subarray(0, 8);
+  if (Buffer.compare(Buffer.from(head), expected) !== 0) throw new Error('first bytes do not match');
 });
 
 await step('presigned GET returns the bytes', async () => {

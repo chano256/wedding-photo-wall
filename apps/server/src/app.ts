@@ -6,6 +6,8 @@ import type { Config } from './config';
 import type { DB } from './db';
 import type { Logger } from './logger';
 import { healthRoutes } from './routes/health';
+import { tableRoutes } from './routes/tables';
+import { uploadRoutes, type UploadOptions } from './routes/uploads';
 import type { Storage } from './storage';
 
 export interface AppDeps {
@@ -14,9 +16,11 @@ export interface AppDeps {
   storage: Storage;
   logger: Logger;
   startedAt?: number;
+  /** Overrides for tests (clock, id generation, rate limits). */
+  uploads?: Partial<UploadOptions>;
 }
 
-export function createApp({ config, db, storage, logger, startedAt = Date.now() }: AppDeps) {
+export function createApp({ config, db, storage, logger, startedAt = Date.now(), uploads }: AppDeps) {
   const app = new Hono();
 
   app.use('*', async (c, next) => {
@@ -39,6 +43,9 @@ export function createApp({ config, db, storage, logger, startedAt = Date.now() 
   });
 
   app.route('/api/health', healthRoutes({ db, storage, version: config.APP_VERSION, startedAt }));
+
+  app.route('/api/tables', tableRoutes({ db }));
+  app.route('/api/uploads', uploadRoutes({ db, storage, logger, ...uploads }));
 
   // Anything else under /api is a JSON 404 (never the SPA shell).
   app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));

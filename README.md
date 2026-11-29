@@ -34,6 +34,9 @@ Each table gets a random code; its QR points to `/t/<code>`. Use `--base-url htt
 S3_PUBLIC_ENDPOINT=http://<your-lan-ip>:9000 docker compose up --build   # app on :3000
 ```
 
+## Browser end-to-end test
+`tools/e2e` drives the upload page in a real Chromium against real storage. See [tools/e2e/README.md](tools/e2e/README.md).
+
 ## Scripts
 | Command | What it does |
 |---|---|

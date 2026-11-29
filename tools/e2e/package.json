@@ -1,0 +1,9 @@
+{
+  "name": "wedding-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Real-browser end-to-end test of the guest upload page. Not part of the pnpm workspace.",
+  "dependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}

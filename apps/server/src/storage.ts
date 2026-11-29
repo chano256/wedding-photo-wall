@@ -48,6 +48,8 @@ export interface Storage {
   presignGet(key: string, expiresInSeconds?: number): Promise<string>;
   /** Returns null when the object does not exist. */
   head(key: string): Promise<ObjectInfo | null>;
+  /** First `bytes` bytes of an object, used to verify what was really uploaded. */
+  readStart(key: string, bytes: number): Promise<Uint8Array>;
   putObject(key: string, body: Uint8Array | string, contentType: string): Promise<void>;
   remove(key: string): Promise<void>;
 }
@@ -147,6 +149,24 @@ export function createStorage(config: StorageConfig): Storage {
         if (isNotFound(error)) return null;
         throw error;
       }
+    },
+
+    async readStart(key, bytes) {
+      const out = await client.send(
+        new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${bytes - 1}` }),
+      );
+      const body = out.Body as (AsyncIterable<Uint8Array> & { destroy?: () => void }) | undefined;
+      if (!body) return new Uint8Array(0);
+      // Read only what we need and drop the connection, even if a server ignores the Range header.
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for await (const chunk of body) {
+        chunks.push(chunk);
+        total += chunk.length;
+        if (total >= bytes) break;
+      }
+      body.destroy?.();
+      return new Uint8Array(Buffer.concat(chunks).subarray(0, bytes));
     },
 
     async putObject(key, body, contentType) {
