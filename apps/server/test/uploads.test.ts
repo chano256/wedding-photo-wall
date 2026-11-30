@@ -215,6 +215,29 @@ describe('POST /api/uploads/init', () => {
   });
 });
 
+describe('first-time guests and simultaneous uploads', () => {
+  it('share one device when the page was loaded first, so every upload can finish', async () => {
+    const t = setup();
+    const page = await t.app.request(`/api/tables/${t.tableCode}`);
+    const cookie = t.cookieOf(page)!;
+
+    // Two uploads started at the same moment, as when a guest picks several photos at once.
+    const [a, b] = await Promise.all([t.post('/api/uploads/init', t.photoInit, cookie), t.post('/api/uploads/init', t.photoInit, cookie)]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(a.headers.get('set-cookie')).toBeNull();
+    expect(b.headers.get('set-cookie')).toBeNull();
+
+    const ids = [(await a.json()) as { mediaId: string }, (await b.json()) as { mediaId: string }].map((x) => x.mediaId);
+    expect(new Set(ids.map((id) => t.mediaRow(id)?.device_id)).size).toBe(1);
+
+    for (const id of ids) {
+      const key = (t.db.prepare('SELECT raw_key FROM media WHERE id = ?').get(id) as { raw_key: string }).raw_key;
+      await t.storage.putObject(key, SAMPLE_BYTES.jpeg, 'image/jpeg');
+      expect((await t.complete(id, cookie)).status).toBe(200);
+    }
+  });
+});
+
 describe('POST /api/uploads/:id/complete', () => {
   it('moves an uploaded photo to pending and records its real size', async () => {
     const t = setup();

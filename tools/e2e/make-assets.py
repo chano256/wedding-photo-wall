@@ -36,6 +36,12 @@ for name, secs in (('short', 3), ('long', 15)):
                     '-t', str(secs), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast',
                     f'assets/{name}.mp4'], check=True)
 
+# 4b. several tiny photos: preparing them takes milliseconds, so uploads start simultaneously
+for i in range(4):
+    img = Image.new('RGB', (320 + i * 10, 240), (40 * i, 120, 200 - 30 * i))
+    ImageDraw.Draw(img).ellipse([40, 40, 200, 200], fill=(255, 255 - 40 * i, 60))
+    img.save(f'assets/tiny{i}.jpg', quality=85)
+
 # 5. junk
 open('assets/notes.txt', 'w').write('just some notes')
 open('assets/fake.mp4', 'w').write('<html>this is not a video</html>' * 50)

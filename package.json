@@ -16,6 +16,7 @@
     "storage:init": "pnpm --filter @wedding/server storage:init",
     "storage:smoke": "pnpm --filter @wedding/server storage:smoke",
     "lan-ip": "node scripts/lan-ip.mjs",
-    "seed:tables": "pnpm --filter @wedding/server seed:tables"
+    "seed:tables": "pnpm --filter @wedding/server seed:tables",
+    "media:list": "pnpm --filter @wedding/server media:list"
   }
 }

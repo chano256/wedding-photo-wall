@@ -4,7 +4,7 @@
 **Phase 1 (foundation) is done.** The repo has: pnpm workspaces (`apps/server`, `apps/web`, `packages/shared`), Hono server with config validation, SQLite with a checksummed migration runner and the full initial schema, an S3 storage layer (presign, head, put, delete, ensure bucket + CORS), health endpoints, a static-serving SPA fallback, a Vue app shell with placeholder views, Docker Compose, and a Dockerfile.
 
 ### What was verified
-- `pnpm typecheck`, `pnpm test` (147 tests) and `pnpm build` pass.
+- `pnpm typecheck`, `pnpm test` (154 tests) and `pnpm build` pass.
 - The built server runs against an S3-compatible server (moto) : `pnpm storage:smoke` passes (bucket create, CORS, presigned PUT/GET, HEAD, delete), `/api/health` goes 200 -> 503 when storage dies while `/api/health/live` stays 200, SPA deep links serve `index.html`, SIGTERM shuts down cleanly.
 - A clean copy installs with `--frozen-lockfile`, builds, and `pnpm deploy` produces a runnable production layout (this mirrors the Dockerfile build stage).
 
@@ -44,6 +44,13 @@ Goal: scan a QR on a real phone (on the dev LAN), upload a photo, see the object
    - Guest-facing messages are plain language for every failure; non-retryable failures show no "Try again".
    - `@wedding/shared` is split into `constants.ts` (no dependencies), `schemas.ts` (zod) and `api.ts` (types), with `sideEffects: false`, so the guest page does not bundle zod (page chunk 15 kB, 5.7 kB gzipped).
 5. **Tests: DONE.** Server API tests (94), client logic tests (45), shared (8), plus `tools/e2e`: a real-Chromium end-to-end test (23 checks; see `tools/e2e/README.md`). Re-run it against your real RustFS: it is the strongest check that browser uploads work with your storage's CORS behaviour.
+
+### Developer commands added after the first manual test
+- `pnpm seed:tables --list --only "Table 1" --qr --base-url http://<lan-ip>:5173` prints a scannable QR (own renderer with the full 4-module quiet zone and explicit black-on-white colours; verified with a real decoder).
+- `pnpm media:list [--urls] [--status pending]` lists uploads (flags uploads abandoned for more than 5 minutes) and prints temporary links to view files. Both commands are also bundled for the container (`node dist/seed-tables.js`, `node dist/media-list.js`).
+
+### Fixed after the first manual test: device cookie race
+The first manual test left one row stuck in `uploading` next to a `pending` row of identical size. Two causes fit that evidence: (a) a first-time guest starts several uploads at once, each request without a cookie invents its own device id, only one cookie survives and the other upload can no longer complete; (b) the page was reloaded mid-upload (the file reaches storage but the server is never told). (a) is a real design flaw, so `GET /api/tables/:code` now issues the device cookie when the page loads (the page enables its button only after that response), covered by deterministic tests. The browser test could not reproduce (a) by timing alone. `complete` now logs why it refused (`hasDeviceCookie`, `validId`) so the next occurrence can be diagnosed; abandoned uploads are handled by the Phase 6 cleanup.
 
 ### Still to verify (needs real hardware, not possible in the build environment)
 - **Phones.** The page was verified in desktop Chromium emulating a phone, not on real iOS Safari or Android Chrome. Test: choosing from the gallery and taking a photo/video, HEIC photos on iPhone (should arrive as JPEG), a 10 s video from the camera (iPhone 4K/60 clips can exceed the 30 MB limit; the page explains this, consider raising `LIMITS.maxVideoBytes` if guests hit it), and screen lock mid-upload.

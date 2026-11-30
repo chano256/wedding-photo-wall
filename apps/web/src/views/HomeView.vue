@@ -49,10 +49,17 @@ onMounted(async () => {
       </template>
     </section>
 
+    <section aria-labelledby="guest-heading" class="rounded-lg border border-line bg-white p-5">
+      <h2 id="guest-heading" class="text-lg font-medium">Guest upload page</h2>
+      <p class="mt-2 text-muted">
+        Every table has its own link. Print a QR code you can scan with a phone, or list all the links:
+      </p>
+      <pre class="mt-3 overflow-x-auto rounded bg-paper p-3 text-sm">pnpm seed:tables --list --only "Table 1" --qr</pre>
+    </section>
+
     <nav aria-label="Pages" class="flex flex-col gap-2">
-      <RouterLink class="text-accent underline" to="/t/demo-0001">Guest upload page (demo table)</RouterLink>
-      <RouterLink class="text-accent underline" to="/display">Venue display</RouterLink>
-      <RouterLink class="text-accent underline" to="/admin/dev">Admin</RouterLink>
+      <RouterLink class="text-accent underline" to="/display">Venue display (built in Phase 4)</RouterLink>
+      <RouterLink class="text-accent underline" to="/admin/dev">Admin (built in Phase 3)</RouterLink>
     </nav>
   </main>
 </template>

@@ -1,18 +1,15 @@
 import { LIMITS, uploadInitSchema, type MediaKind, type UploadRejectionReason } from '@wedding/shared';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { getCookie, setCookie } from 'hono/cookie';
 import type { DB } from '../db';
-import { DEVICE_ID_PATTERN, MEDIA_ID_PATTERN, newDeviceId, newMediaId } from '../ids';
+import { commitDevice, readDeviceId, resolveDevice } from '../device';
+import { MEDIA_ID_PATTERN, newDeviceId, newMediaId } from '../ids';
 import type { Logger } from '../logger';
 import { SlidingWindowLimiter } from '../rate-limit';
 import { readSettings } from '../settings';
 import { SNIFF_BYTES, sniffMediaKind } from '../sniff';
 import type { Storage } from '../storage';
 import { errorMessage } from '../util';
-
-export const DEVICE_COOKIE = 'wd';
-const DEVICE_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
 export interface RateLimit {
   max: number;
@@ -67,9 +64,6 @@ type ErrorStatus = 400 | 404 | 409 | 413 | 422 | 429 | 503;
 function fail(c: Context, status: ErrorStatus, error: string, message: string, extra: Record<string, unknown> = {}) {
   return c.json({ error, message, ...extra }, status);
 }
-
-const isHttps = (c: Context) =>
-  c.req.header('x-forwarded-proto')?.split(',')[0]?.trim() === 'https' || new URL(c.req.url).protocol === 'https:';
 
 interface MediaRow {
   id: string;
@@ -137,9 +131,10 @@ export function uploadRoutes(deps: UploadDeps) {
         return fail(c, 404, 'unknown_table', 'We did not recognise that table. Please scan the QR code on your table again.');
       }
 
-      const existingDevice = getCookie(c, DEVICE_COOKIE);
-      const deviceId = existingDevice && DEVICE_ID_PATTERN.test(existingDevice) ? existingDevice : makeDeviceId();
-      const isNewDevice = deviceId !== existingDevice;
+      // Normally the cookie already exists: the upload page receives it when it loads (see the
+      // table info route), so simultaneous first uploads cannot each invent a different device.
+      const device = resolveDevice(c, makeDeviceId);
+      const deviceId = device.id;
       const t = now();
 
       // Per-device limit, derived from stored uploads (rejected ones count: they used a slot).
@@ -173,15 +168,7 @@ export function uploadRoutes(deps: UploadDeps) {
         createdAt: t,
       });
 
-      if (isNewDevice) {
-        setCookie(c, DEVICE_COOKIE, deviceId, {
-          path: '/',
-          httpOnly: true,
-          sameSite: 'Lax',
-          secure: isHttps(c),
-          maxAge: DEVICE_COOKIE_MAX_AGE_SECONDS,
-        });
-      }
+      commitDevice(c, device);
 
       logger.info({ mediaId: id, kind: input.kind, sizeBytes: input.sizeBytes }, 'upload started');
       return c.json(
@@ -202,7 +189,7 @@ export function uploadRoutes(deps: UploadDeps) {
    */
   app.post('/:id/complete', async (c) => {
     const id = c.req.param('id');
-    const deviceId = getCookie(c, DEVICE_COOKIE);
+    const deviceId = readDeviceId(c);
 
     // Unknown ids and other people's ids look identical: guests can only touch their own uploads.
     const row =
@@ -212,7 +199,15 @@ export function uploadRoutes(deps: UploadDeps) {
             deviceId,
           ) as MediaRow | undefined)
         : undefined;
-    if (!row) return fail(c, 404, 'not_found', 'We could not find that upload.');
+    if (!row) {
+      // The reason matters when debugging: no cookie points at a cookie problem, a cookie with an
+      // unknown id points at a different device or an old/removed upload.
+      logger.warn(
+        { mediaId: id, hasDeviceCookie: Boolean(deviceId), validId: MEDIA_ID_PATTERN.test(id) },
+        'completion refused: no such upload for this device',
+      );
+      return fail(c, 404, 'not_found', 'We could not find that upload.');
+    }
 
     if (row.status === 'rejected') {
       return fail(c, 422, 'upload_rejected', 'That file was not accepted.');

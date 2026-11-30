@@ -42,3 +42,23 @@ describe('GET /api/tables/:code', () => {
     }
   });
 });
+
+describe('device cookie on page load', () => {
+  it('issues an anonymous HttpOnly cookie on the first visit and never replaces it', async () => {
+    const t = setup();
+    const url = `/api/tables/${t.codes['Table 1']}`;
+    const first = await t.app.request(url);
+    const setCookie = first.headers.get('set-cookie')!;
+    expect(setCookie).toMatch(/^wd=[A-Za-z0-9_-]{16,}/);
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/SameSite=Lax/i);
+
+    const again = await t.app.request(url, { headers: { cookie: setCookie.split(';')[0]! } });
+    expect(again.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('does not hand out cookies for unknown tables', async () => {
+    const t = setup();
+    expect((await t.app.request('/api/tables/zzzzzzzz')).headers.get('set-cookie')).toBeNull();
+  });
+});

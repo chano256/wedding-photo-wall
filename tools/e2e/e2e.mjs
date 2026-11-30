@@ -144,6 +144,21 @@ try {
     check('unpausing re-enables the button by itself (polling)', true);
   } catch { check('unpausing re-enables the button by itself (polling)', false); }
 
+  /* F. a brand-new guest (no cookies yet) sends several small photos at once --------- */
+  const guest = await browser.createBrowserContext();
+  const gpage = await guest.newPage();
+  await gpage.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await gpage.goto(`${base}/t/${code}`, { waitUntil: 'networkidle0' });
+  const beforeF = rows().length;
+  await (await gpage.$('input[type=file]')).uploadFile(...[0, 1, 2, 3].map((i) => A(`tiny${i}.jpg`)));
+  await waitTerminal(gpage, 4, 60000);
+  const tF = await texts(gpage);
+  const newRows = rows().slice(beforeF);
+  check('first-time guest, 4 photos at once: every one shows Uploaded', tF.every((x) => /Uploaded/.test(x)), tF.map((x) => x.split(' ')[0]).join(','));
+  check('first-time guest: exactly 4 new rows, all pending, none stuck or duplicated', newRows.length === 4 && newRows.every((r) => r.status === 'pending'), newRows.map((r) => r.status).join(','));
+  check('first-time guest: all uploads belong to ONE device', new Set(db.prepare('SELECT device_id FROM media ORDER BY created_at DESC LIMIT 4').all().map((r) => r.device_id)).size === 1);
+  await guest.close();
+
   // Chromium logs expected HTTP errors (the 404/422 cases above) as console errors; only real JavaScript errors count.
   const jsErrors = consoleErrors.filter((e) => !e.includes('Failed to load resource'));
   check('no JavaScript errors in the browser console', jsErrors.length === 0, jsErrors.slice(0, 3).join(' | '));

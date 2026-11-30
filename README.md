@@ -25,9 +25,22 @@ pnpm seed:tables --list                           # show every table and its lin
 Each table gets a random code; its QR points to `/t/<code>`. Use `--base-url https://<your-domain>` for the final cards and `--csv links.csv` to export the links.
 
 ## Test on a real phone
-1. Connect the phone to the same Wi-Fi as your laptop.
-2. `pnpm lan-ip`, then set `S3_PUBLIC_ENDPOINT=http://<that-ip>:9000` in `.env` and restart `pnpm dev`.
-3. Open `http://<that-ip>:5173` on the phone.
+1. Put the phone on the same Wi-Fi as your laptop.
+2. `pnpm lan-ip` lists your addresses. Use the Wi-Fi one (for example `192.168.3.35`); ignore the Docker ones (`172.x`, `br-...`).
+3. In `.env` set `S3_PUBLIC_ENDPOINT=http://<that-ip>:9000` and restart `pnpm dev` (phones upload straight to storage, so they must be able to reach it).
+4. Show a QR code for a table and scan it with the phone camera:
+   ```bash
+   pnpm seed:tables --list --only "Table 1" --qr --base-url http://<that-ip>:5173
+   ```
+5. If the phone cannot connect, check the laptop firewall allows port 5173 from the Wi-Fi (`sudo ufw status`).
+
+## See what guests uploaded
+Until the admin page exists (Phase 3):
+```bash
+pnpm media:list              # table of uploads with their status
+pnpm media:list --urls       # plus a link per file (open on this machine to view the photo)
+```
+Uploads start as `pending`; nothing appears on the venue display until they are approved (Phase 3) and the display exists (Phase 4).
 
 ## Everything in Docker
 ```bash

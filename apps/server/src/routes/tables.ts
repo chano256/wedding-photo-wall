@@ -1,10 +1,11 @@
 import { tableCodeSchema, type TableInfo } from '@wedding/shared';
 import { Hono } from 'hono';
 import type { DB } from '../db';
+import { commitDevice, resolveDevice } from '../device';
 import { readSettings } from '../settings';
 
 /** What the guest upload page needs on load: which table this is, and whether uploads are open. */
-export function tableRoutes({ db }: { db: DB }) {
+export function tableRoutes({ db, newDeviceId }: { db: DB; newDeviceId?: () => string }) {
   const app = new Hono();
 
   app.get('/:code', (c) => {
@@ -19,6 +20,11 @@ export function tableRoutes({ db }: { db: DB }) {
         404,
       );
     }
+    // Give the guest their anonymous device cookie as soon as the page loads. The upload page
+    // only enables its button after this response, so the cookie is in place before any upload
+    // starts. Without this, two uploads started at the same moment would each get a different
+    // device id and only one would be able to finish.
+    commitDevice(c, resolveDevice(c, newDeviceId));
     const info: TableInfo = { label: row.label, uploadsPaused: readSettings(db).uploadsPaused };
     return c.json(info);
   });

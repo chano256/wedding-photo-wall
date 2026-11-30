@@ -44,7 +44,7 @@ export function createApp({ config, db, storage, logger, startedAt = Date.now(),
 
   app.route('/api/health', healthRoutes({ db, storage, version: config.APP_VERSION, startedAt }));
 
-  app.route('/api/tables', tableRoutes({ db }));
+  app.route('/api/tables', tableRoutes({ db, newDeviceId: uploads?.newDeviceId }));
   app.route('/api/uploads', uploadRoutes({ db, storage, logger, ...uploads }));
 
   // Anything else under /api is a JSON 404 (never the SPA shell).
