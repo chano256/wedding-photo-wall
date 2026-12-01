@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import type { AdminConfig } from './admin/config';
 import type { Config } from './config';
 import type { DB } from './db';
 import type { Logger } from './logger';
+import { adminRoutes } from './routes/admin';
 import { healthRoutes } from './routes/health';
 import { tableRoutes } from './routes/tables';
 import { uploadRoutes, type UploadOptions } from './routes/uploads';
@@ -18,9 +20,25 @@ export interface AppDeps {
   startedAt?: number;
   /** Overrides for tests (clock, id generation, rate limits). */
   uploads?: Partial<UploadOptions>;
+  /** Admin credentials. Omitted means the admin area is disabled. */
+  admin?: AdminConfig;
+  /** Clock for the admin area (tests). */
+  clock?: () => number;
+  /** Development: build storage links from the browser's own host on this port. */
+  publicStoragePort?: number;
 }
 
-export function createApp({ config, db, storage, logger, startedAt = Date.now(), uploads }: AppDeps) {
+export function createApp({
+  config,
+  db,
+  storage,
+  logger,
+  startedAt = Date.now(),
+  uploads,
+  admin = { enabled: false },
+  clock,
+  publicStoragePort,
+}: AppDeps) {
   const app = new Hono();
 
   app.use('*', async (c, next) => {
@@ -45,7 +63,8 @@ export function createApp({ config, db, storage, logger, startedAt = Date.now(),
   app.route('/api/health', healthRoutes({ db, storage, version: config.APP_VERSION, startedAt }));
 
   app.route('/api/tables', tableRoutes({ db, newDeviceId: uploads?.newDeviceId }));
-  app.route('/api/uploads', uploadRoutes({ db, storage, logger, ...uploads }));
+  app.route('/api/admin', adminRoutes({ db, storage, logger, admin, now: clock, publicStoragePort }));
+  app.route('/api/uploads', uploadRoutes({ db, storage, logger, publicStoragePort, ...uploads }));
 
   // Anything else under /api is a JSON 404 (never the SPA shell).
   app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));

@@ -25,3 +25,38 @@ export class SlidingWindowLimiter {
     return { ok: true };
   }
 }
+
+/**
+ * Counts failures (for example wrong passcodes). After `maxFailures` within `windowMs` it locks
+ * for `lockMs`, then starts counting again from zero. Attempts made while locked are refused
+ * without being counted, so a flood cannot extend the lock. A success clears the slate.
+ */
+export class FailureLimiter {
+  private failures: number[] = [];
+  private lockedUntil = 0;
+
+  constructor(
+    private readonly maxFailures: number,
+    private readonly windowMs: number,
+    private readonly lockMs: number,
+  ) {}
+
+  /** Milliseconds until attempts are allowed again, or 0 when not locked. */
+  lockedForMs(now: number): number {
+    return Math.max(0, this.lockedUntil - now);
+  }
+
+  recordFailure(now: number): void {
+    this.failures = this.failures.filter((t) => t > now - this.windowMs);
+    this.failures.push(now);
+    if (this.failures.length >= this.maxFailures) {
+      this.lockedUntil = now + this.lockMs;
+      this.failures = [];
+    }
+  }
+
+  reset(): void {
+    this.failures = [];
+    this.lockedUntil = 0;
+  }
+}

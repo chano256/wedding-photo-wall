@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, settingsPatchSchema, uploadInitSchema } from '../src/index';
+import { bulkModerationSchema, LIMITS, settingsPatchSchema, uploadInitSchema } from '../src/index';
 
 describe('uploadInitSchema', () => {
   const base = { tableCode: 'tbl-0007', kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500_000 } as const;
@@ -35,10 +35,25 @@ describe('uploadInitSchema', () => {
 
 describe('settingsPatchSchema', () => {
   it('accepts partial updates', () => {
-    expect(settingsPatchSchema.safeParse({ uploads_paused: true }).success).toBe(true);
+    expect(settingsPatchSchema.safeParse({ uploadsPaused: true }).success).toBe(true);
   });
   it('rejects unknown keys and out-of-range values', () => {
     expect(settingsPatchSchema.safeParse({ nope: 1 }).success).toBe(false);
-    expect(settingsPatchSchema.safeParse({ featured_every_n: 0 }).success).toBe(false);
+    expect(settingsPatchSchema.safeParse({ featuredEveryN: 0 }).success).toBe(false);
+  });
+});
+
+describe('bulkModerationSchema', () => {
+  const id = '01M8MEP8T94NTG4GYJHTX78JCZ';
+  it('accepts valid ids and actions', () => {
+    expect(bulkModerationSchema.safeParse({ ids: [id], action: 'approve' }).success).toBe(true);
+    expect(bulkModerationSchema.safeParse({ ids: [id], action: 'hide' }).success).toBe(true);
+    expect(bulkModerationSchema.safeParse({ ids: [id], action: 'reject' }).success).toBe(true);
+  });
+  it('rejects empty lists, bad ids, unknown actions and oversized batches', () => {
+    expect(bulkModerationSchema.safeParse({ ids: [], action: 'approve' }).success).toBe(false);
+    expect(bulkModerationSchema.safeParse({ ids: ['nope'], action: 'approve' }).success).toBe(false);
+    expect(bulkModerationSchema.safeParse({ ids: [id], action: 'delete' }).success).toBe(false);
+    expect(bulkModerationSchema.safeParse({ ids: Array(201).fill(id), action: 'hide' }).success).toBe(false);
   });
 });

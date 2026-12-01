@@ -1,0 +1,49 @@
+import type {
+  AdminListStatus,
+  AdminMediaList,
+  AdminSession,
+  AppSettings,
+  BulkModerationResult,
+  ModerationAction,
+  ModerationResult,
+  SettingsPatch,
+} from '@wedding/shared';
+import { createRequest, jsonPost, type Fetch } from './http';
+
+export interface AdminApi {
+  session(): Promise<AdminSession>;
+  login(passcode: string): Promise<void>;
+  logout(): Promise<void>;
+  listMedia(status: AdminListStatus, limit?: number): Promise<AdminMediaList>;
+  moderate(id: string, action: ModerationAction): Promise<ModerationResult>;
+  bulk(ids: string[], action: ModerationAction): Promise<BulkModerationResult>;
+  getSettings(): Promise<AppSettings>;
+  patchSettings(patch: SettingsPatch): Promise<AppSettings>;
+}
+
+export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): AdminApi {
+  const request = createRequest(fetchImpl);
+  const base = '/api/admin';
+
+  return {
+    session: () => request<AdminSession>(`${base}/session`),
+    login: async (passcode) => {
+      await request(`${base}/login`, jsonPost({ passcode }));
+    },
+    logout: async () => {
+      await request(`${base}/logout`, jsonPost());
+    },
+    listMedia: (status, limit = 200) => request<AdminMediaList>(`${base}/media?status=${status}&limit=${limit}`),
+    moderate: (id, action) => request<ModerationResult>(`${base}/media/${encodeURIComponent(id)}/${action}`, jsonPost()),
+    bulk: (ids, action) => request<BulkModerationResult>(`${base}/media/bulk`, jsonPost({ ids, action })),
+    getSettings: () => request<AppSettings>(`${base}/settings`),
+    patchSettings: (patch) =>
+      request<AppSettings>(`${base}/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      }),
+  };
+}
+
+export const adminApi = createAdminApi();

@@ -6,7 +6,7 @@ export type MediaKind = (typeof MEDIA_KINDS)[number];
 
 /**
  * Media lifecycle:
- *   uploading -> (photo)  pending                      (or approved if auto-approve is on)
+ *   uploading -> (photo)  pending
  *   uploading -> (video)  processing -> pending
  *   pending   -> approved | hidden | rejected
  * A video only enters the moderation queue (`pending`) after processing succeeded,
@@ -42,16 +42,14 @@ export const ALLOWED_CONTENT_TYPES = {
 
 export const SETTING_KEYS = [
   'uploads_paused',
-  'auto_approve_photos',
   'featured_every_n',
   'photo_seconds',
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
-/** Values are stored as strings in the `settings` table. Keep in sync with migration 001. */
+/** Values are stored as strings in the `settings` table. Keep in sync with the migrations. */
 export const DEFAULT_SETTINGS: Readonly<Record<SettingKey, string>> = {
   uploads_paused: 'false',
-  auto_approve_photos: 'false',
   featured_every_n: '4',
   photo_seconds: '8',
 };

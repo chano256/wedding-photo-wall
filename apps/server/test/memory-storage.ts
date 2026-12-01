@@ -6,16 +6,19 @@ export class MemoryStorage implements Storage {
   objects = new Map<string, { body: Uint8Array; contentType: string }>();
   failHead = false;
   failRead = false;
+  /** Keys whose deletion should fail, to simulate storage trouble. */
+  failRemoveKeys = new Set<string>();
+  removed: string[] = [];
 
   async ping() {}
   async ensureBucket() {
     return { created: false, corsApplied: true };
   }
-  async presignPut(key: string, contentType: string) {
-    return `http://storage.test/${this.bucket}/${key}?X-Amz-Signature=fake&ct=${encodeURIComponent(contentType)}`;
+  async presignPut(key: string, contentType: string, _expires?: number, publicEndpoint?: string) {
+    return `${publicEndpoint ?? 'http://storage.test'}/${this.bucket}/${key}?X-Amz-Signature=fake&ct=${encodeURIComponent(contentType)}`;
   }
-  async presignGet(key: string) {
-    return `http://storage.test/${this.bucket}/${key}?X-Amz-Signature=fake`;
+  async presignGet(key: string, _expires?: number, publicEndpoint?: string) {
+    return `${publicEndpoint ?? 'http://storage.test'}/${this.bucket}/${key}?X-Amz-Signature=fake`;
   }
   async head(key: string) {
     if (this.failHead) throw new Error('storage down');
@@ -32,7 +35,9 @@ export class MemoryStorage implements Storage {
     this.objects.set(key, { body: typeof body === 'string' ? new TextEncoder().encode(body) : body, contentType });
   }
   async remove(key: string) {
+    if (this.failRemoveKeys.has(key)) throw new Error('storage down');
     this.objects.delete(key);
+    this.removed.push(key);
   }
 }
 

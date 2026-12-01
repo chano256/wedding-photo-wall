@@ -22,7 +22,7 @@ export function resolveDevice(c: Context, makeId: () => string = newDeviceId): D
   return existing ? { id: existing, isNew: false } : { id: makeId(), isNew: true };
 }
 
-const isHttps = (c: Context) =>
+export const isHttps = (c: Context) =>
   c.req.header('x-forwarded-proto')?.split(',')[0]?.trim() === 'https' || new URL(c.req.url).protocol === 'https:';
 
 export function commitDevice(c: Context, device: Device): void {

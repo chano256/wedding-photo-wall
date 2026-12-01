@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { DB } from '../db';
 import { commitDevice, readDeviceId, resolveDevice } from '../device';
 import { MEDIA_ID_PATTERN, newDeviceId, newMediaId } from '../ids';
+import { publicEndpointFromRequest } from '../public-endpoint';
 import type { Logger } from '../logger';
 import { SlidingWindowLimiter } from '../rate-limit';
 import { readSettings } from '../settings';
@@ -36,6 +37,8 @@ export interface UploadOptions {
   newMediaId: () => string;
   newDeviceId: () => string;
   limits: UploadLimits;
+  /** Build storage links from the browser's own host on this port (development; see public-endpoint.ts). */
+  publicStoragePort?: number;
 }
 
 export interface UploadDeps extends Partial<UploadOptions> {
@@ -152,7 +155,12 @@ export function uploadRoutes(deps: UploadDeps) {
       const id = makeMediaId();
       const rawKey = `raw/${id}.${EXTENSIONS[input.contentType]}`;
       // Presigning is a local computation (no network), so do it before touching the database.
-      const url = await storage.presignPut(rawKey, input.contentType);
+      const url = await storage.presignPut(
+        rawKey,
+        input.contentType,
+        undefined,
+        deps.publicStoragePort ? publicEndpointFromRequest(c, deps.publicStoragePort) : undefined,
+      );
 
       db.prepare(
         `INSERT INTO media (id, seating_table_id, device_id, kind, status, is_featured, content_type, raw_key, size_bytes, created_at)
@@ -258,16 +266,15 @@ export function uploadRoutes(deps: UploadDeps) {
     }
     if (sniffMediaKind(start) !== row.kind) return reject('wrong_type');
 
-    // Photos go straight to moderation (or are approved if configured). Videos must be
+    // Nothing is ever approved automatically: photos wait for a person. Videos must be
     // processed first (Phase 5), so they wait in "processing" with a queued job.
-    const settings = readSettings(db);
-    const nextStatus = row.kind === 'video' ? 'processing' : settings.autoApprovePhotos ? 'approved' : 'pending';
+    const nextStatus = row.kind === 'video' ? 'processing' : 'pending';
     const t = now();
 
     const accepted = db.transaction(() => {
       const result = db
-        .prepare("UPDATE media SET status = ?, size_bytes = ?, approved_at = ? WHERE id = ? AND status = 'uploading'")
-        .run(nextStatus, info.size, nextStatus === 'approved' ? t : null, id);
+        .prepare("UPDATE media SET status = ?, size_bytes = ? WHERE id = ? AND status = 'uploading'")
+        .run(nextStatus, info.size, id);
       if (result.changes !== 1) return false;
       if (row.kind === 'video') {
         db.prepare("INSERT INTO jobs (media_id, type, created_at, updated_at) VALUES (?, 'process_video', ?, ?)").run(

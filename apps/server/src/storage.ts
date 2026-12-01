@@ -44,8 +44,9 @@ export interface Storage {
   /** Create the bucket if missing and (best effort) apply CORS for direct browser uploads. */
   ensureBucket(): Promise<EnsureBucketResult>;
   /** Presigned URL a browser can PUT to. The client MUST send the same Content-Type. */
-  presignPut(key: string, contentType: string, expiresInSeconds?: number): Promise<string>;
-  presignGet(key: string, expiresInSeconds?: number): Promise<string>;
+  presignPut(key: string, contentType: string, expiresInSeconds?: number, publicEndpoint?: string): Promise<string>;
+  /** `publicEndpoint` overrides the configured public address for this one link (see public-endpoint.ts). */
+  presignGet(key: string, expiresInSeconds?: number, publicEndpoint?: string): Promise<string>;
   /** Returns null when the object does not exist. */
   head(key: string): Promise<ObjectInfo | null>;
   /** First `bytes` bytes of an object, used to verify what was really uploaded. */
@@ -59,7 +60,8 @@ const isNotFound = (error: unknown): boolean => {
   return e?.name === 'NotFound' || e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404;
 };
 
-export function createStorage(config: StorageConfig): Storage {
+export function createStorage(config: StorageConfig, options: { now?: () => number } = {}): Storage {
+  const now = options.now ?? Date.now;
   const credentials = { accessKeyId: config.S3_ACCESS_KEY, secretAccessKey: config.S3_SECRET_KEY };
 
   const makeClient = (endpoint: string | undefined) =>
@@ -78,7 +80,18 @@ export function createStorage(config: StorageConfig): Storage {
   const client = makeClient(config.S3_ENDPOINT);
   // ...but presigned URLs are signed against the endpoint PHONES can reach: the host is part
   // of the signature, so it must be the final public host. Signing is local, no network call.
-  const signer = makeClient(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT);
+  const defaultPublicEndpoint = config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT;
+  const signers = new Map<string, S3Client>();
+  const signerFor = (endpoint: string | undefined) => {
+    const key = endpoint ?? '';
+    let signer = signers.get(key);
+    if (!signer) {
+      if (signers.size >= 16) signers.clear(); // hosts come from requests: keep this bounded
+      signer = makeClient(endpoint);
+      signers.set(key, signer);
+    }
+    return signer;
+  };
 
   const bucket = config.S3_BUCKET;
 
@@ -129,15 +142,22 @@ export function createStorage(config: StorageConfig): Storage {
       }
     },
 
-    presignPut(key, contentType, expiresInSeconds = config.PRESIGN_PUT_TTL_SECONDS) {
-      return getSignedUrl(signer, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType }), {
+    presignPut(key, contentType, expiresInSeconds = config.PRESIGN_PUT_TTL_SECONDS, publicEndpoint) {
+      return getSignedUrl(signerFor(publicEndpoint ?? defaultPublicEndpoint), new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType }), {
         expiresIn: expiresInSeconds,
+        signingDate: new Date(now()),
       });
     },
 
-    presignGet(key, expiresInSeconds = config.PRESIGN_GET_TTL_SECONDS) {
-      return getSignedUrl(signer, new GetObjectCommand({ Bucket: bucket, Key: key }), {
-        expiresIn: expiresInSeconds,
+    presignGet(key, expiresInSeconds, publicEndpoint) {
+      // Default links are signed as of the start of the current hour. Repeated requests within the
+      // hour then return the identical URL, so a page that refreshes its list every few seconds
+      // does not make the browser re-download every image. An explicit expiry is signed exactly.
+      const rounded = expiresInSeconds === undefined;
+      const signingDate = new Date(rounded ? Math.floor(now() / 3_600_000) * 3_600_000 : now());
+      return getSignedUrl(signerFor(publicEndpoint ?? defaultPublicEndpoint), new GetObjectCommand({ Bucket: bucket, Key: key }), {
+        expiresIn: expiresInSeconds ?? config.PRESIGN_GET_TTL_SECONDS,
+        signingDate,
       });
     },
 

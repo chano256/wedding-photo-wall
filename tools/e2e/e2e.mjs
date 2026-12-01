@@ -159,6 +159,156 @@ try {
   check('first-time guest: all uploads belong to ONE device', new Set(db.prepare('SELECT device_id FROM media ORDER BY created_at DESC LIMIT 4').all().map((r) => r.device_id)).size === 1);
   await guest.close();
 
+  /* G. uploads follow the address the browser used --------------------------------------- */
+  // The server is configured with a WRONG fixed storage address (S3_PUBLIC_ENDPOINT) plus S3_PUBLIC_PORT, so
+  // uploads only work if the links are built from the host the browser actually used, as when the laptop
+  // moves between home and office networks.
+  const altBase = base.replace('localhost', '127.0.0.1');
+  const hostCtx = await browser.createBrowserContext();
+  const hostPage = await hostCtx.newPage();
+  await hostPage.goto(`${altBase}/t/${code}`, { waitUntil: 'networkidle0' });
+  const beforeHost = rows().length;
+  await (await hostPage.$('input[type=file]')).uploadFile(A('tiny1.jpg'));
+  await waitTerminal(hostPage, 1, 30000);
+  const hostRow = rows().slice(beforeHost);
+  check('storage links follow the address the browser used (opened via 127.0.0.1)', hostRow.length === 1 && hostRow[0].status === 'pending', hostRow.map((r) => r.status).join(','));
+  await hostCtx.close();
+
+  /* H. the admin screen -------------------------------------------------------------- */
+  const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE;
+  if (!ADMIN_PASSCODE) {
+    console.log('  (admin checks skipped: set ADMIN_PASSCODE)');
+  } else {
+    const count = (status) => db.prepare('SELECT COUNT(*) n FROM media WHERE status = ?').get(status).n;
+    const setting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key).value;
+    const bodyText = (p) => p.$eval('body', (b) => b.innerText);
+    const waitText = (p, text, timeout = 15000) => p.waitForFunction((t) => document.body.innerText.includes(t), { timeout }, text);
+    const clickButton = async (p, text, scope = 'body') => {
+      const handle = await p.evaluateHandle((sc, t) => [...document.querySelector(sc).querySelectorAll('button')].find((b) => b.innerText.trim().startsWith(t)), scope, text);
+      const el = handle.asElement();
+      if (!el) throw new Error(`no button "${text}"`);
+      await el.click();
+    };
+    const objectExists = async (key) => (await fetch(await getSignedUrl(s3, new GetObjectCommand({ Bucket: S3.bucket, Key: key }), { expiresIn: 60 }))).ok;
+    const idsWith = (status) => new Set(db.prepare('SELECT id FROM media WHERE status = ?').all(status).map((r) => r.id));
+    const login = async (p, pass) => {
+      await p.goto(`${base}/admin`, { waitUntil: 'networkidle0' });
+      await p.type('input[type=password]', pass);
+      await p.keyboard.press('Enter');
+    };
+
+    const admin = await newPage();
+    admin.on('dialog', (d) => d.accept());
+
+    await login(admin, 'wrong-passcode-xx');
+    await waitText(admin, 'not right');
+    check('admin: a wrong passcode is refused with a clear message', !(await bodyText(admin)).includes('Moderation'));
+    // an old bookmark with a secret segment still lands on the login page
+    await admin.goto(`${base}/admin/some-old-secret-link`, { waitUntil: 'networkidle0' });
+    check('admin: old /admin/<secret> bookmarks redirect to /admin', new URL(admin.url()).pathname === '/admin');
+
+    await login(admin, ADMIN_PASSCODE);
+    await waitText(admin, 'Moderation');
+    const pending0 = count('pending');
+    await waitText(admin, `Pending (${pending0})`);
+    check('admin: pending count on the tab matches the database', true, `pending=${pending0}`);
+    check('admin: one card per pending upload', (await admin.$$('ul > li')).length === pending0);
+    await admin.waitForFunction(() => [...document.querySelectorAll('ul img')].length > 0 && [...document.querySelectorAll('ul img')].every((i) => i.complete && i.naturalWidth > 0), { timeout: 15000 });
+    check('admin: every thumbnail loads (links built from the browser address, not the wrong fixed one)', true);
+    check('admin: there is no auto-approve switch', !(await bodyText(admin)).includes('Auto-approve'));
+    await admin.screenshot({ path: OUT + 'shot-admin.png' });
+
+    // approve one
+    await clickButton(admin, 'Approve', 'ul li:first-child');
+    await waitText(admin, `Pending (${pending0 - 1})`);
+    check('admin: Approve moves an upload out of Pending', count('approved') >= 1 && count('pending') === pending0 - 1);
+
+    // reject one: the file is DELETED from storage, not just hidden
+    const rejectedBefore = idsWith('rejected');
+    await clickButton(admin, 'Reject', 'ul li:first-child');
+    await waitText(admin, `Pending (${pending0 - 2})`);
+    const newlyRejected = [...idsWith('rejected')].filter((id) => !rejectedBefore.has(id));
+    const rejectedKey = newlyRejected.length === 1 ? db.prepare('SELECT raw_key FROM media WHERE id = ?').get(newlyRejected[0]).raw_key : null;
+    check('admin: Reject marks the upload rejected', newlyRejected.length === 1);
+    check('admin: Reject deletes the file from storage', rejectedKey !== null && !(await objectExists(rejectedKey)));
+
+    // approve everything left
+    await clickButton(admin, 'Approve all');
+    await waitText(admin, 'Pending (0)');
+    check('admin: Approve all clears the queue', count('pending') === 0);
+    check('admin: videos still being processed are never approved', db.prepare("SELECT COUNT(*) n FROM media WHERE kind='video' AND status='approved'").get().n === 0);
+
+    // the approved tab lists them, with working thumbnails
+    await clickButton(admin, 'Approved');
+    await waitText(admin, `Approved (${count('approved')})`);
+    await admin.waitForFunction((n) => document.querySelectorAll('ul > li').length === n, { timeout: 15000 }, count('approved'));
+    await admin.waitForFunction(() => [...document.querySelectorAll('ul img')].every((i) => i.complete && i.naturalWidth > 0), { timeout: 15000 });
+    check('admin: the Approved tab lists every approved upload', true);
+    await admin.screenshot({ path: OUT + 'shot-admin-approved.png' });
+
+    // hide keeps the file; delete from the Hidden tab removes it
+    const hiddenBefore = idsWith('hidden');
+    await clickButton(admin, 'Hide', 'ul li:first-child');
+    await waitText(admin, 'Hidden (1)');
+    const hid = [...idsWith('hidden')].filter((id) => !hiddenBefore.has(id));
+    const hidKey = db.prepare('SELECT raw_key FROM media WHERE id = ?').get(hid[0]).raw_key;
+    check('admin: Hide takes a photo off the screen but keeps the file', hid.length === 1 && (await objectExists(hidKey)));
+    await clickButton(admin, 'Hidden');
+    await waitText(admin, 'Delete all (1)');
+    await clickButton(admin, 'Delete', 'ul li:first-child');
+    await waitText(admin, 'Hidden (0)');
+    check('admin: Delete on a hidden photo removes the file for good', count('hidden') === 0 && db.prepare('SELECT status FROM media WHERE id = ?').get(hid[0]).status === 'rejected' && !(await objectExists(hidKey)));
+
+    // hide two more, then delete them all at once
+    await clickButton(admin, 'Approved');
+    await waitText(admin, `Approved (${count('approved')})`);
+    await admin.waitForSelector('ul > li'); // the list loads after the tab's count is already shown
+    await clickButton(admin, 'Hide', 'ul li:first-child');
+    await waitText(admin, 'Hidden (1)');
+    await clickButton(admin, 'Hide', 'ul li:first-child');
+    await waitText(admin, 'Hidden (2)');
+    const toPurge = [...idsWith('hidden')].map((id) => db.prepare('SELECT raw_key FROM media WHERE id = ?').get(id).raw_key);
+    await clickButton(admin, 'Hidden');
+    await waitText(admin, 'Delete all (2)');
+    await clickButton(admin, 'Delete all');
+    await waitText(admin, 'Hidden (0)');
+    const gone = await Promise.all(toPurge.map(async (k) => !(await objectExists(k))));
+    check('admin: Delete all removes every hidden photo from storage', count('hidden') === 0 && gone.every(Boolean), `${gone.filter(Boolean).length}/${gone.length} files gone`);
+
+    // pause switch really stops guests
+    await clickButton(admin, 'Pause uploads');
+    await waitText(admin, 'Uploads paused');
+    check('admin: the pause switch is saved', setting('uploads_paused') === 'true');
+    const guestP = await newPage();
+    await guestP.goto(`${base}/t/${code}`, { waitUntil: 'networkidle0' });
+    check('admin: guests see the pause and cannot upload', (await bodyText(guestP)).includes('paused') && (await guestP.$eval('button', (b) => b.disabled)));
+    await guestP.close();
+    await clickButton(admin, 'Uploads paused');
+    await waitText(admin, 'Pause uploads');
+    check('admin: resuming re-opens uploads', setting('uploads_paused') === 'false');
+
+    // nothing is ever approved automatically
+    const g2 = await browser.createBrowserContext();
+    const g2p = await g2.newPage();
+    await g2p.goto(`${base}/t/${code}`, { waitUntil: 'networkidle0' });
+    const beforeAuto = rows().length;
+    await (await g2p.$('input[type=file]')).uploadFile(A('tiny0.jpg'));
+    await waitTerminal(g2p, 1, 30000);
+    const fresh = rows().slice(beforeAuto);
+    check('a new guest photo always waits for a person (never auto-approved)', fresh.length === 1 && fresh[0].status === 'pending', fresh.map((r) => r.status).join(','));
+    await g2.close();
+
+    // the login survives a reload, and logging out really ends it
+    await admin.reload({ waitUntil: 'networkidle0' });
+    await waitText(admin, 'Moderation');
+    check('admin: still logged in after a reload', true);
+    await clickButton(admin, 'Log out');
+    await admin.waitForSelector('input[type=password]');
+    const after = await admin.evaluate(async () => (await fetch('/api/admin/settings')).status);
+    check('admin: after logging out the API refuses the browser', after === 401, `status ${after}`);
+    await admin.close();
+  }
+
   // Chromium logs expected HTTP errors (the 404/422 cases above) as console errors; only real JavaScript errors count.
   const jsErrors = consoleErrors.filter((e) => !e.includes('Failed to load resource'));
   check('no JavaScript errors in the browser console', jsErrors.length === 0, jsErrors.slice(0, 3).join(' | '));

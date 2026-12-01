@@ -26,13 +26,25 @@ Each table gets a random code; its QR points to `/t/<code>`. Use `--base-url htt
 
 ## Test on a real phone
 1. Put the phone on the same Wi-Fi as your laptop.
-2. `pnpm lan-ip` lists your addresses. Use the Wi-Fi one (for example `192.168.3.35`); ignore the Docker ones (`172.x`, `br-...`).
-3. In `.env` set `S3_PUBLIC_ENDPOINT=http://<that-ip>:9000` and restart `pnpm dev` (phones upload straight to storage, so they must be able to reach it).
-4. Show a QR code for a table and scan it with the phone camera:
+2. `pnpm lan-ip` lists your addresses. Use the Wi-Fi one; ignore the Docker ones (`172.x`, `br-...`).
+3. Open `http://<that-ip>:5173/t/<table-code>` in the phone's browser (type it, or scan a QR code):
    ```bash
    pnpm seed:tables --list --only "Table 1" --qr --base-url http://<that-ip>:5173
    ```
+4. Nothing to configure when your network changes (home, office, hotspot): with `S3_PUBLIC_PORT=9000` in `.env`, storage links follow the address the browser used.
 5. If the phone cannot connect, check the laptop firewall allows port 5173 from the Wi-Fi (`sudo ufw status`).
+
+## Admin (approve what guests upload)
+1. Add a long passcode to `.env` (at least 12 characters; three or four random words work well) and restart `pnpm dev`:
+   ```
+   ADMIN_PASSCODE=correct-horse-battery-staple
+   ```
+2. Open `http://localhost:5173/admin` and enter the passcode.
+3. **Pending** is the queue. **Approve** puts a photo on the big screen; **Reject** deletes it for good (the file is removed from storage). **Approve all** handles a burst.
+4. On the **Approved** tab, **Hide** takes a photo off the screen but keeps it. On the **Hidden** tab, **Delete** (or **Delete all**) frees the space.
+5. **Pause uploads** stops guests from uploading until you resume.
+
+There is deliberately no auto-approve: every photo is checked by a person. Without a passcode the admin area does not exist (it never falls back to a default). Approved photos are not shown anywhere yet: the venue display is Phase 4.
 
 ## See what guests uploaded
 Until the admin page exists (Phase 3):

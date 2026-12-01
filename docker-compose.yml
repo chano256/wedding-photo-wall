@@ -3,8 +3,8 @@
 #   docker compose up --build        # app on http://localhost:3000
 #   docker compose up storage        # only storage, when running the app with `pnpm dev`
 #
-# Phones on your Wi-Fi: set S3_PUBLIC_ENDPOINT to your laptop's LAN address (see `pnpm lan-ip`),
-# e.g.  S3_PUBLIC_ENDPOINT=http://192.168.1.23:9000 docker compose up --build
+# Phones on your Wi-Fi just open http://<laptop-ip>:3000: storage links follow the address the
+# browser used (S3_PUBLIC_PORT), so there is no IP to configure.
 name: wedding-photo-wall
 
 services:
@@ -38,7 +38,9 @@ services:
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
       S3_ENDPOINT: http://storage:9000
-      # What phones use to reach storage. localhost only works on this machine.
+      # Storage links use the address the browser used to open the app, on this port.
+      S3_PUBLIC_PORT: ${S3_PUBLIC_PORT:-9000}
+      # Fallback if a request carries no usable address.
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
       S3_REGION: us-east-1
       S3_BUCKET: ${S3_BUCKET:-wedding-media}
@@ -47,6 +49,9 @@ services:
       S3_FORCE_PATH_STYLE: "true"
       S3_AUTO_CREATE_BUCKET: "true"
       S3_CORS_ORIGINS: "*"
+      # Admin area: off unless a passcode (12+ characters) is set (see .env.example)
+      ADMIN_PASSCODE: ${ADMIN_PASSCODE:-}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
     ports:
       - "3000:3000"
     volumes:

@@ -10,7 +10,16 @@ export default defineConfig({
     host: true, // listen on the LAN, not just localhost
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3000',
+      '/api': {
+        target: 'http://localhost:3000',
+        // Tell the server which address the browser really used (office, home, localhost...), so
+        // storage links can follow it instead of a hard-coded IP. See server/src/public-endpoint.ts.
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            if (req.headers.host) proxyReq.setHeader('x-forwarded-host', req.headers.host);
+          });
+        },
+      },
     },
   },
   build: {

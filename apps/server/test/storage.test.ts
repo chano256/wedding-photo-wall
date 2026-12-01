@@ -31,3 +31,48 @@ describe('presigned URLs', () => {
     expect(new URL(await s.presignGet('x')).host).toBe('storage:9000');
   });
 });
+
+describe('stable download links', () => {
+  const at = (iso: string) => createStorage(storageConfig, { now: () => Date.parse(iso) });
+
+  it('are identical within the same hour, so browsers keep cached images', async () => {
+    const a = await at('2026-11-30T20:00:05Z').presignGet('web/a.jpg');
+    const b = await at('2026-11-30T20:59:50Z').presignGet('web/a.jpg');
+    expect(a).toBe(b);
+  });
+
+  it('change in the next hour and stay valid for hours', async () => {
+    const a = await at('2026-11-30T20:30:00Z').presignGet('web/a.jpg');
+    const next = await at('2026-11-30T21:00:01Z').presignGet('web/a.jpg');
+    expect(next).not.toBe(a);
+    const url = new URL(a);
+    expect(url.searchParams.get('X-Amz-Date')).toBe('20261130T200000Z'); // start of the hour
+    expect(url.searchParams.get('X-Amz-Expires')).toBe('21600');
+  });
+
+  it('an explicit expiry is signed exactly, never rounded back into the past', async () => {
+    const url = new URL(await at('2026-11-30T20:30:45Z').presignGet('web/a.jpg', 120));
+    expect(url.searchParams.get('X-Amz-Date')).toBe('20261130T203045Z');
+    expect(url.searchParams.get('X-Amz-Expires')).toBe('120');
+  });
+});
+
+describe('per-link public address', () => {
+  const storage = createStorage(storageConfig);
+
+  it('signs a link for the address it is given, instead of the configured one', async () => {
+    const put = new URL(await storage.presignPut('raw/a.jpg', 'image/jpeg', undefined, 'http://192.168.101.104:9000'));
+    const get = new URL(await storage.presignGet('raw/a.jpg', undefined, 'http://192.168.101.104:9000'));
+    expect(put.host).toBe('192.168.101.104:9000');
+    expect(get.host).toBe('192.168.101.104:9000');
+  });
+
+  it('still uses the configured address when none is given', async () => {
+    expect(new URL(await storage.presignGet('raw/a.jpg')).host).toBe('192.168.1.23:9000');
+  });
+
+  it('copes with many different hosts without growing without limit', async () => {
+    for (let i = 0; i < 40; i++) await storage.presignGet('x', undefined, `http://10.0.0.${i}:9000`);
+    expect(new URL(await storage.presignGet('x', undefined, 'http://10.0.0.3:9000')).host).toBe('10.0.0.3:9000');
+  });
+});

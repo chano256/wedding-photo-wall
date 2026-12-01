@@ -3,10 +3,9 @@ import { ALLOWED_CONTENT_TYPES, LIMITS, MEDIA_KINDS } from './constants';
 
 export const settingsPatchSchema = z
   .object({
-    uploads_paused: z.boolean(),
-    auto_approve_photos: z.boolean(),
-    featured_every_n: z.number().int().min(1).max(20),
-    photo_seconds: z.number().int().min(3).max(60),
+    uploadsPaused: z.boolean(),
+    featuredEveryN: z.number().int().min(1).max(20),
+    photoSeconds: z.number().int().min(3).max(60),
   })
   .partial()
   .strict();
@@ -44,3 +43,18 @@ export const uploadInitSchema = z
     }
   });
 export type UploadInit = z.infer<typeof uploadInitSchema>;
+
+const mediaId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/, 'Not a valid media id');
+
+export const adminLoginSchema = z.object({
+  passcode: z.string().min(1).max(200),
+});
+
+/** approve: show it. hide: stop showing it (reversible). reject: delete the file for good. */
+export const moderationActionSchema = z.enum(['approve', 'hide', 'reject']);
+export type ModerationAction = z.infer<typeof moderationActionSchema>;
+
+export const bulkModerationSchema = z.object({
+  ids: z.array(mediaId).min(1).max(200),
+  action: moderationActionSchema,
+});

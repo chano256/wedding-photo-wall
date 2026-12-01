@@ -14,5 +14,5 @@ if (rows.length === 0) {
 for (const r of rows) {
   console.log(`${r.interface.padEnd(14)} ${r.address}`);
 }
-console.log('\nUse one of these in S3_PUBLIC_ENDPOINT, e.g. http://' + rows[0].address + ':9000');
-console.log('and open http://' + rows[0].address + ':5173 (dev) or :3000 (docker) on your phone.');
+console.log('\nOn a phone, open http://' + rows[0].address + ':5173 (pnpm dev) or :3000 (docker compose).');
+console.log('Nothing needs configuring: with S3_PUBLIC_PORT=9000 in .env, storage links follow the address the browser used.');

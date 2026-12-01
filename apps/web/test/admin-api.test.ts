@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { createAdminApi } from '../src/lib/admin-api';
+import { ApiError } from '../src/lib/errors';
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function recorder(response: () => Response = () => json(200, {})) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const api = createAdminApi(async (url, init) => {
+    calls.push({ url: String(url), init });
+    return response();
+  });
+  return { api, calls, body: (i: number) => JSON.parse(String(calls[i]?.init?.body)) };
+}
+
+describe('admin api client', () => {
+  it('sends the passcode as JSON', async () => {
+    const r = recorder();
+    await r.api.login('correct-horse-battery');
+    expect(r.calls[0]?.url).toBe('/api/admin/login');
+    expect(r.calls[0]?.init?.method).toBe('POST');
+    expect(new Headers(r.calls[0]?.init?.headers).get('content-type')).toBe('application/json');
+    expect(r.body(0)).toEqual({ passcode: 'correct-horse-battery' });
+  });
+
+  it('lists a tab with a limit, and moderates by id', async () => {
+    const r = recorder();
+    await r.api.listMedia('approved');
+    await r.api.listMedia('hidden', 20);
+    await r.api.moderate('01M8MEP8T94NTG4GYJHTX78JCZ', 'hide');
+    await r.api.moderate('01M8MEP8T94NTG4GYJHTX78JCZ', 'reject');
+    expect(r.calls.map((c) => c.url)).toEqual([
+      '/api/admin/media?status=approved&limit=200',
+      '/api/admin/media?status=hidden&limit=20',
+      '/api/admin/media/01M8MEP8T94NTG4GYJHTX78JCZ/hide',
+      '/api/admin/media/01M8MEP8T94NTG4GYJHTX78JCZ/reject',
+    ]);
+    expect(r.calls[2]?.init?.method).toBe('POST');
+  });
+
+  it('sends bulk actions and settings changes as JSON', async () => {
+    const r = recorder();
+    await r.api.bulk(['a', 'b'], 'reject');
+    await r.api.patchSettings({ uploadsPaused: true });
+    expect(r.calls[0]?.url).toBe('/api/admin/media/bulk');
+    expect(r.body(0)).toEqual({ ids: ['a', 'b'], action: 'reject' });
+    expect(r.calls[1]?.init?.method).toBe('PATCH');
+    expect(r.body(1)).toEqual({ uploadsPaused: true });
+  });
+
+  it('turns failures into ApiError with the server message, so the UI can react to 401', async () => {
+    const r = recorder(() => json(401, { error: 'unauthorized', message: 'Please log in.' }));
+    const error = await r.api.getSettings().catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 401, code: 'unauthorized', message: 'Please log in.' });
+  });
+
+  it('surfaces a lockout with its message', async () => {
+    const r = recorder(() => json(429, { error: 'locked_out', message: 'Too many wrong attempts.', retryAfterSeconds: 300 }));
+    const error = await r.api.login('whatever-long-pass').catch((e) => e);
+    expect(error).toMatchObject({ status: 429, code: 'locked_out', retryAfterSeconds: 300 });
+  });
+});

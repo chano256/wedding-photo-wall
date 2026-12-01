@@ -59,7 +59,7 @@ onMounted(async () => {
 
     <nav aria-label="Pages" class="flex flex-col gap-2">
       <RouterLink class="text-accent underline" to="/display">Venue display (built in Phase 4)</RouterLink>
-      <RouterLink class="text-accent underline" to="/admin/dev">Admin (built in Phase 3)</RouterLink>
+      <RouterLink class="text-accent underline" to="/admin">Admin (approve uploads)</RouterLink>
     </nav>
   </main>
 </template>

@@ -1,0 +1,288 @@
+import {
+  adminLoginSchema,
+  ADMIN_LIST_STATUSES,
+  bulkModerationSchema,
+  MEDIA_STATUSES,
+  settingsPatchSchema,
+  type AdminMediaItem,
+  type AdminMediaList,
+  type AdminSession,
+  type BulkModerationResult,
+  type MediaStatus,
+  type ModerationAction,
+  type ModerationResult,
+} from '@wedding/shared';
+import { Hono, type Context, type Next } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { z } from 'zod';
+import type { AdminConfig } from '../admin/config';
+import { moderate, rejectMedia, resultingStatus } from '../admin/moderation';
+import { createSessionToken, safeEqual, SESSION_COOKIE, verifySessionToken } from '../admin/session';
+import type { DB } from '../db';
+import { isHttps } from '../device';
+import { fail } from '../http';
+import { MEDIA_ID_PATTERN } from '../ids';
+import { publicEndpointFromRequest } from '../public-endpoint';
+import type { Logger } from '../logger';
+import { FailureLimiter } from '../rate-limit';
+import { readSettings, writeSettings } from '../settings';
+import type { Storage } from '../storage';
+
+export interface AdminDeps {
+  db: DB;
+  storage: Storage;
+  logger: Logger;
+  admin: AdminConfig;
+  now?: () => number;
+  /** Development: build thumbnail links from the browser's own host on this port. */
+  publicStoragePort?: number;
+}
+
+// 5 wrong passcodes within 10 minutes lock login for one minute. Short on purpose: anyone who can
+// reach the page could trigger it, so it must never keep the real admin out for long. Long
+// passcodes (12+ characters) are what actually stop guessing.
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_WINDOW_MS = 10 * 60_000;
+const LOGIN_LOCK_MS = 60_000;
+const COOKIE_PATH = '/api/admin';
+
+const listQuery = z.object({
+  status: z.enum(ADMIN_LIST_STATUSES).default('pending'),
+  limit: z.coerce.number().int().min(1).max(200).default(60),
+  cursor: z
+    .string()
+    .regex(/^\d+:[0-9A-HJKMNP-TV-Z]{26}$/)
+    .optional(),
+});
+
+interface MediaRow {
+  id: string;
+  kind: 'photo' | 'video';
+  status: MediaStatus;
+  is_featured: number;
+  caption: string | null;
+  label: string | null;
+  size_bytes: number | null;
+  created_at: number;
+  approved_at: number | null;
+  raw_key: string;
+}
+
+async function readJson(c: Context): Promise<{ ok: true; value: unknown } | { ok: false }> {
+  try {
+    return { ok: true, value: await c.req.json() };
+  } catch {
+    return { ok: false };
+  }
+}
+
+const invalid = (c: Context, error: z.ZodError) =>
+  c.json(
+    {
+      error: 'invalid_request',
+      message: 'The request was not valid.',
+      issues: error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    },
+    400,
+  );
+
+export function adminRoutes({ db, storage, logger, admin, now = Date.now, publicStoragePort }: AdminDeps) {
+  const app = new Hono();
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  });
+
+  // Secure by default: with no credentials configured there is no admin at all.
+  if (!admin.enabled) {
+    app.get('/session', (c) => c.json<AdminSession>({ enabled: false, authenticated: false }));
+    app.all('*', (c) =>
+      fail(c, 503, 'admin_disabled', 'The admin area is not configured. Set ADMIN_PASSCODE.'),
+    );
+    return app;
+  }
+
+  const { passcode, sessionSecret, sessionTtlMs } = admin;
+  const failures = new FailureLimiter(LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS, LOGIN_LOCK_MS);
+  const isAuthenticated = (c: Context) => verifySessionToken(getCookie(c, SESSION_COOKIE), sessionSecret, now());
+
+  const requireAdmin = async (c: Context, next: Next) => {
+    if (!isAuthenticated(c)) return fail(c, 401, 'unauthorized', 'Please log in.');
+    await next();
+  };
+  // Mutations must be JSON: a cross-site form cannot send that without a CORS preflight.
+  const requireJson = async (c: Context, next: Next) => {
+    const mutating = c.req.method !== 'GET' && c.req.method !== 'HEAD';
+    if (mutating && !c.req.header('content-type')?.toLowerCase().startsWith('application/json')) {
+      return fail(c, 415, 'unsupported_media_type', 'Requests must be JSON.');
+    }
+    await next();
+  };
+
+  app.get('/session', (c) => c.json<AdminSession>({ enabled: true, authenticated: isAuthenticated(c) }));
+
+  app.post(
+    '/login',
+    bodyLimit({ maxSize: 2 * 1024, onError: (c) => fail(c, 413, 'payload_too_large', 'That request was too large.') }),
+    requireJson,
+    async (c) => {
+      const body = await readJson(c);
+      const parsed = body.ok ? adminLoginSchema.safeParse(body.value) : null;
+      if (!parsed?.success) return fail(c, 400, 'invalid_request', 'Enter the passcode.');
+
+      const t = now();
+      const lockedMs = failures.lockedForMs(t);
+      if (lockedMs > 0) {
+        const retryAfterSeconds = Math.ceil(lockedMs / 1000);
+        c.header('Retry-After', String(retryAfterSeconds));
+        logger.warn({ retryAfterSeconds }, 'admin login refused: too many failed attempts');
+        return fail(c, 429, 'locked_out', 'Too many wrong attempts. Please wait a minute and try again.', { retryAfterSeconds });
+      }
+
+      if (!safeEqual(parsed.data.passcode, passcode)) {
+        failures.recordFailure(t);
+        logger.warn('admin login failed: wrong passcode');
+        return fail(c, 401, 'invalid_credentials', 'That passcode was not right.');
+      }
+
+      failures.reset();
+      setCookie(c, SESSION_COOKIE, createSessionToken(sessionSecret, t, sessionTtlMs), {
+        path: COOKIE_PATH,
+        httpOnly: true,
+        sameSite: 'Strict',
+        secure: isHttps(c),
+        maxAge: Math.floor(sessionTtlMs / 1000),
+      });
+      logger.info('admin logged in');
+      return c.json({ ok: true });
+    },
+  );
+
+  app.post('/logout', requireJson, (c) => {
+    deleteCookie(c, SESSION_COOKIE, { path: COOKIE_PATH });
+    return c.json({ ok: true });
+  });
+
+  // Everything below needs a valid session.
+  for (const path of ['/media', '/media/*', '/settings']) app.use(path, requireAdmin, requireJson);
+
+  /* ------------------------------ moderation ------------------------------ */
+
+  app.get('/media', async (c) => {
+    const query = listQuery.safeParse(c.req.query());
+    if (!query.success) return invalid(c, query.error);
+    const { status, limit, cursor } = query.data;
+
+    const params: Record<string, string | number> = { status, limit: limit + 1 };
+    let after = '';
+    if (cursor) {
+      const [ts, id] = cursor.split(':') as [string, string];
+      params.ts = Number(ts);
+      params.id = id;
+      after = 'AND (m.created_at < @ts OR (m.created_at = @ts AND m.id < @id))';
+    }
+    const rows = db
+      .prepare(
+        `SELECT m.id, m.kind, m.status, m.is_featured, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
+           FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id
+          WHERE m.status = @status ${after}
+          ORDER BY m.created_at DESC, m.id DESC LIMIT @limit`,
+      )
+      .all(params) as MediaRow[];
+
+    const page = rows.slice(0, limit);
+    const publicEndpoint = publicStoragePort ? publicEndpointFromRequest(c, publicStoragePort) : undefined;
+    const items: AdminMediaItem[] = await Promise.all(
+      page.map(async (r) => ({
+        id: r.id,
+        kind: r.kind,
+        status: r.status,
+        isFeatured: r.is_featured === 1,
+        caption: r.caption,
+        tableLabel: r.label,
+        sizeBytes: r.size_bytes,
+        createdAt: r.created_at,
+        approvedAt: r.approved_at,
+        url: await storage.presignGet(r.raw_key, undefined, publicEndpoint),
+      })),
+    );
+
+    const counts = Object.fromEntries(MEDIA_STATUSES.map((s) => [s, 0])) as Record<MediaStatus, number>;
+    for (const row of db.prepare('SELECT status, COUNT(*) AS n FROM media GROUP BY status').all() as {
+      status: MediaStatus;
+      n: number;
+    }[]) {
+      counts[row.status] = row.n;
+    }
+
+    const last = page[page.length - 1];
+    const nextCursor = rows.length > limit && last ? `${last.created_at}:${last.id}` : null;
+    return c.json<AdminMediaList>({ items, counts, nextCursor });
+  });
+
+  app.post(
+    '/media/bulk',
+    bodyLimit({ maxSize: 16 * 1024, onError: (c) => fail(c, 413, 'payload_too_large', 'That request was too large.') }),
+    async (c) => {
+      const body = await readJson(c);
+      if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
+      const parsed = bulkModerationSchema.safeParse(body.value);
+      if (!parsed.success) return invalid(c, parsed.error);
+
+      const { ids, action } = parsed.data;
+      const outcome: BulkModerationResult =
+        action === 'reject'
+          ? await rejectMedia(db, storage, ids, (id, message) =>
+              logger.error({ mediaId: id, error: message }, 'could not delete files while rejecting'),
+            )
+          : moderate(db, ids, action, now());
+      logger.info({ action, ...outcome }, 'bulk moderation');
+      return c.json(outcome);
+    },
+  );
+
+  for (const action of ['approve', 'hide', 'reject'] as const satisfies readonly ModerationAction[]) {
+    app.post(`/media/:id/${action}`, async (c) => {
+      const id = c.req.param('id');
+      const row = MEDIA_ID_PATTERN.test(id)
+        ? (db.prepare('SELECT status FROM media WHERE id = ?').get(id) as { status: MediaStatus } | undefined)
+        : undefined;
+      if (!row) return fail(c, 404, 'not_found', 'We could not find that upload.');
+
+      const outcome =
+        action === 'reject'
+          ? await rejectMedia(db, storage, [id], (mediaId, message) =>
+              logger.error({ mediaId, error: message }, 'could not delete files while rejecting'),
+            )
+          : { ...moderate(db, [id], action, now()), failed: 0 };
+      if (outcome.failed > 0) {
+        return fail(c, 503, 'storage_unavailable', 'We could not delete that file right now. Please try again.');
+      }
+      if (outcome.changed === 0) {
+        return fail(c, 409, 'invalid_transition', `That upload cannot be ${resultingStatus(action)} (it is ${row.status}).`, {
+          status: row.status,
+        });
+      }
+      logger.info({ mediaId: id, action }, 'moderated');
+      return c.json<ModerationResult>({ id, status: resultingStatus(action) as MediaStatus });
+    });
+  }
+
+  /* -------------------------------- settings -------------------------------- */
+
+  app.get('/settings', (c) => c.json(readSettings(db)));
+
+  app.patch('/settings', async (c) => {
+    const body = await readJson(c);
+    if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
+    const parsed = settingsPatchSchema.safeParse(body.value);
+    if (!parsed.success) return invalid(c, parsed.error);
+    const updated = writeSettings(db, parsed.data, now());
+    logger.info({ changes: parsed.data }, 'settings changed');
+    return c.json(updated);
+  });
+
+  return app;
+}

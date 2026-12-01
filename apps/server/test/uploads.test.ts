@@ -215,6 +215,41 @@ describe('POST /api/uploads/init', () => {
   });
 });
 
+describe('storage links follow the address the browser used', () => {
+  const build = (publicStoragePort?: number) => {
+    const db = freshDb();
+    const storage = new MemoryStorage();
+    const code = seedTables(db, { count: 1 }).created[0]!.code;
+    const app = createApp({
+      config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test' },
+      db,
+      storage,
+      logger,
+      publicStoragePort,
+      uploads: { now: () => T0 },
+    });
+    const init = (headers: Record<string, string>) =>
+      app.request('/api/uploads/init', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({ tableCode: code, kind: 'photo', contentType: 'image/jpeg', sizeBytes: 1000 }),
+      });
+    return { init };
+  };
+  const urlOf = async (res: Response) => ((await res.json()) as { upload: { url: string } }).upload.url;
+
+  it('uses the host the browser used (office, home, localhost) on the storage port', async () => {
+    const { init } = build(9000);
+    expect(await urlOf(await init({ 'x-forwarded-host': '192.168.101.104:5173' }))).toMatch(/^http:\/\/192\.168\.101\.104:9000\//);
+    expect(await urlOf(await init({ host: 'localhost:3000' }))).toMatch(/^http:\/\/localhost:9000\//);
+  });
+
+  it('keeps the configured address when the feature is off, or the host header is unusable', async () => {
+    expect(await urlOf(await build().init({ 'x-forwarded-host': '192.168.101.104:5173' }))).toMatch(/^http:\/\/storage\.test\//);
+    expect(await urlOf(await build(9000).init({ 'x-forwarded-host': 'evil.example/path?x=y' }))).toMatch(/^http:\/\/storage\.test\//);
+  });
+});
+
 describe('first-time guests and simultaneous uploads', () => {
   it('share one device when the page was loaded first, so every upload can finish', async () => {
     const t = setup();
@@ -249,14 +284,13 @@ describe('POST /api/uploads/:id/complete', () => {
     expect(t.jobCount()).toBe(0);
   });
 
-  it('approves photos immediately when auto-approve is on', async () => {
+  it('never approves anything automatically, even if an old auto-approve setting exists', async () => {
     const t = setup();
-    t.db.prepare("UPDATE settings SET value = 'true' WHERE key = 'auto_approve_photos'").run();
+    t.db.prepare("INSERT INTO settings (key, value) VALUES ('auto_approve_photos', 'true')").run();
     const up = await t.upload({ ...t.photoInit, contentType: 'image/png' }, { bytes: SAMPLE_BYTES.png });
-    t.clock.now += 5;
     const res = await t.complete(up.mediaId, up.cookie);
-    expect(await res.json()).toEqual({ mediaId: up.mediaId, status: 'approved' });
-    expect(t.mediaRow(up.mediaId)?.approved_at).toBe(T0 + 5);
+    expect(await res.json()).toEqual({ mediaId: up.mediaId, status: 'pending' });
+    expect(t.mediaRow(up.mediaId)).toMatchObject({ status: 'pending', approved_at: null });
   });
 
   it('queues a processing job for videos instead of approving them', async () => {

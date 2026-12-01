@@ -1,9 +1,11 @@
 import { serve } from '@hono/node-server';
+import { loadAdminConfig } from './admin/config';
 import { createApp } from './app';
 import { loadConfig } from './config';
 import { openDatabase } from './db';
 import { runMigrations } from './db/migrate';
 import { createLogger } from './logger';
+import { parsePublicPort } from './public-endpoint';
 import { createStorage } from './storage';
 import { errorMessage, retry } from './util';
 
@@ -37,7 +39,15 @@ async function main() {
     );
   }
 
-  const app = createApp({ config, db, storage, logger });
+  const admin = loadAdminConfig();
+  if (admin.enabled) logger.info({ sessionHours: admin.sessionTtlMs / 3_600_000 }, 'admin area enabled');
+  else logger.warn('admin area disabled: set ADMIN_PASSCODE in .env to enable it');
+  if (process.env.ADMIN_SECRET_PATH) logger.warn('ADMIN_SECRET_PATH is no longer used; the admin page is simply /admin');
+
+  const publicStoragePort = parsePublicPort();
+  if (publicStoragePort) logger.info({ publicStoragePort }, 'storage links follow the address the browser used');
+
+  const app = createApp({ config, db, storage, logger, admin, publicStoragePort });
   const server = serve({ fetch: app.fetch, port: config.PORT, hostname: config.HOST }, (info) => {
     logger.info({ port: info.port, host: config.HOST, version: config.APP_VERSION }, 'server listening');
   });

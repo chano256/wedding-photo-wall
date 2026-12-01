@@ -1,0 +1,530 @@
+import { DEFAULT_SETTINGS, type AdminMediaList } from '@wedding/shared';
+import { describe, expect, it } from 'vitest';
+import type { AdminConfig } from '../src/admin/config';
+import { createApp } from '../src/app';
+import { newMediaId } from '../src/ids';
+import { createLogger } from '../src/logger';
+import { seedTables } from '../src/tables';
+import { freshDb } from './helpers';
+import { MemoryStorage, SAMPLE_BYTES } from './memory-storage';
+
+const T0 = 1_800_000_000_000;
+const HOUR = 3_600_000;
+const PASSCODE = 'correct-horse-battery';
+const ENABLED: AdminConfig = {
+  enabled: true,
+  passcode: PASSCODE,
+  sessionSecret: Buffer.from('k'.repeat(32)),
+  sessionTtlMs: 12 * HOUR,
+};
+
+function setup(admin: AdminConfig = ENABLED) {
+  const db = freshDb();
+  const storage = new MemoryStorage();
+  const clock = { now: T0 };
+  const tables = seedTables(db, { count: 2 }).created;
+  const app = createApp({
+    config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test' },
+    db,
+    storage,
+    logger: createLogger('silent'),
+    admin,
+    clock: () => clock.now,
+    uploads: { now: () => clock.now },
+  });
+
+  const send = (method: string, path: string, opts: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {}) =>
+    app.request(path, {
+      method,
+      headers: {
+        ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(opts.cookie ? { cookie: opts.cookie } : {}),
+        ...opts.headers,
+      },
+      body: opts.body === undefined ? undefined : typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body),
+    });
+
+  const loginBody = { passcode: PASSCODE };
+  const cookieOf = (res: Response) => res.headers.get('set-cookie')?.split(';')[0];
+  async function login() {
+    const res = await send('POST', '/api/admin/login', { body: loginBody });
+    expect(res.status).toBe(200);
+    return cookieOf(res)!;
+  }
+
+  let n = 0;
+  function addMedia(over: Partial<{ id: string; status: string; kind: string; createdAt: number; table: number | null; featured: number; pinned: number | null }> = {}) {
+    const createdAt = over.createdAt ?? T0 + ++n;
+    const id = over.id ?? newMediaId(createdAt);
+    const featured = over.featured ?? 0;
+    db.prepare(
+      `INSERT INTO media (id, seating_table_id, device_id, kind, status, is_featured, content_type, raw_key, size_bytes, created_at, pinned_at)
+       VALUES (@id, @table, 'dev', @kind, @status, @featured, 'image/jpeg', @key, 1234, @createdAt, @pinned)`,
+    ).run({
+      id,
+      table: featured ? null : (over.table === undefined ? tables[0]!.id : over.table),
+      kind: over.kind ?? 'photo',
+      status: over.status ?? 'pending',
+      featured,
+      key: `raw/${id}.jpg`,
+      createdAt,
+      pinned: over.pinned ?? null,
+    });
+    return id;
+  }
+  const row = (id: string) =>
+    db.prepare('SELECT status, approved_at, pinned_at FROM media WHERE id = ?').get(id) as { status: string; approved_at: number | null; pinned_at: number | null };
+
+  return { app, db, storage, clock, tables, send, login, cookieOf, loginBody, addMedia, row };
+}
+
+describe('admin disabled (the default)', () => {
+  it('has no admin at all: no login, no data', async () => {
+    const t = setup({ enabled: false });
+    expect(await (await t.send('GET', '/api/admin/session')).json()).toEqual({ enabled: false, authenticated: false });
+    for (const [method, path] of [['POST', '/api/admin/login'], ['GET', '/api/admin/media'], ['GET', '/api/admin/settings']] as const) {
+      const res = await t.send(method, path, method === 'POST' ? { body: t.loginBody } : {});
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as { error: string }).error).toBe('admin_disabled');
+    }
+  });
+});
+
+describe('login and sessions', () => {
+  it('starts unauthenticated and becomes authenticated after login', async () => {
+    const t = setup();
+    expect(await (await t.send('GET', '/api/admin/session')).json()).toEqual({ enabled: true, authenticated: false });
+    const cookie = await t.login();
+    expect(await (await t.send('GET', '/api/admin/session', { cookie })).json()).toEqual({ enabled: true, authenticated: true });
+  });
+
+  it('sets a locked-down session cookie', async () => {
+    const t = setup();
+    const res = await t.send('POST', '/api/admin/login', { body: t.loginBody });
+    const setCookie = res.headers.get('set-cookie')!;
+    expect(setCookie).toMatch(/^wa=/);
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/SameSite=Strict/i);
+    expect(setCookie).toMatch(/Path=\/api\/admin/i);
+    expect(setCookie).toMatch(/Max-Age=43200/i);
+    expect(setCookie).not.toMatch(/Secure/i);
+    const https = await t.send('POST', '/api/admin/login', { body: t.loginBody, headers: { 'x-forwarded-proto': 'https' } });
+    expect(https.headers.get('set-cookie')).toMatch(/Secure/i);
+  });
+
+  it('never caches admin responses', async () => {
+    const t = setup();
+    expect((await t.send('GET', '/api/admin/session')).headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('refuses a wrong passcode without giving a session', async () => {
+    const t = setup();
+    const res = await t.send('POST', '/api/admin/login', { body: { passcode: 'nope-nope-nope' } });
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { error: string }).error).toBe('invalid_credentials');
+    expect(res.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('locks out after 5 wrong passcodes, even for the right one, for one minute only', async () => {
+    const t = setup();
+    for (let i = 0; i < 5; i++) {
+      expect((await t.send('POST', '/api/admin/login', { body: { passcode: `wrong-guess-${i}` } })).status).toBe(401);
+    }
+    const locked = await t.send('POST', '/api/admin/login', { body: t.loginBody });
+    expect(locked.status).toBe(429);
+    expect(locked.headers.get('retry-after')).toBe('60');
+    expect(((await locked.json()) as { error: string }).error).toBe('locked_out');
+
+    t.clock.now += 30_000;
+    expect((await t.send('POST', '/api/admin/login', { body: t.loginBody })).status).toBe(429);
+    t.clock.now += 31_000;
+    expect((await t.send('POST', '/api/admin/login', { body: t.loginBody })).status).toBe(200);
+  });
+
+  it('a flood of attempts during the lock cannot extend it', async () => {
+    const t = setup();
+    for (let i = 0; i < 5; i++) await t.send('POST', '/api/admin/login', { body: { passcode: `wrong-guess-${i}` } });
+    for (let i = 0; i < 50; i++) expect((await t.send('POST', '/api/admin/login', { body: { passcode: `flood-${i}-xxxxxxxx` } })).status).toBe(429);
+    t.clock.now += 61_000;
+    expect((await t.send('POST', '/api/admin/login', { body: t.loginBody })).status).toBe(200);
+  });
+
+  it('a success clears earlier failures', async () => {
+    const t = setup();
+    for (let i = 0; i < 4; i++) await t.send('POST', '/api/admin/login', { body: { passcode: `wrong-guess-${i}` } });
+    expect((await t.send('POST', '/api/admin/login', { body: t.loginBody })).status).toBe(200);
+    for (let i = 0; i < 4; i++) expect((await t.send('POST', '/api/admin/login', { body: { passcode: `again-wrong-${i}` } })).status).toBe(401);
+    expect((await t.send('POST', '/api/admin/login', { body: t.loginBody })).status).toBe(200);
+  });
+
+  it('validates the request shape', async () => {
+    const t = setup();
+    expect((await t.send('POST', '/api/admin/login', { body: '{oops' })).status).toBe(400);
+    expect((await t.send('POST', '/api/admin/login', { body: {} })).status).toBe(400);
+    expect((await t.send('POST', '/api/admin/login', { body: { ...t.loginBody, padding: 'x'.repeat(5000) } })).status).toBe(413);
+    const form = await t.app.request('/api/admin/login', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(t.loginBody) });
+    expect(form.status).toBe(415);
+  });
+
+  it('logout clears the cookie', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const res = await t.send('POST', '/api/admin/logout', { body: {}, cookie });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toMatch(/wa=;/);
+  });
+
+  it('sessions expire', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    expect((await t.send('GET', '/api/admin/settings', { cookie })).status).toBe(200);
+    t.clock.now += 12 * HOUR + 1;
+    expect((await t.send('GET', '/api/admin/settings', { cookie })).status).toBe(401);
+    expect(await (await t.send('GET', '/api/admin/session', { cookie })).json()).toEqual({ enabled: true, authenticated: false });
+  });
+});
+
+describe('protected routes refuse strangers', () => {
+  const id = '01M8MEP8T94NTG4GYJHTX78JCZ';
+  const routes: [string, string, unknown?][] = [
+    ['GET', '/api/admin/media'],
+    ['POST', '/api/admin/media/bulk', { ids: [id], action: 'approve' }],
+    ['POST', `/api/admin/media/${id}/approve`, {}],
+    ['POST', `/api/admin/media/${id}/hide`, {}],
+    ['GET', '/api/admin/settings'],
+    ['PATCH', '/api/admin/settings', { uploadsPaused: true }],
+  ];
+
+  it.each(routes)('%s %s needs a session', async (method, path, body) => {
+    const t = setup();
+    expect((await t.send(method, path, { body })).status).toBe(401);
+    expect((await t.send(method, path, { body, cookie: 'wa=999999999999999.forged' })).status).toBe(401);
+  });
+
+  it('requires JSON for mutations even with a valid session', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const res = await t.app.request('/api/admin/settings', { method: 'PATCH', headers: { cookie, 'content-type': 'text/plain' }, body: '{"uploadsPaused":true}' });
+    expect(res.status).toBe(415);
+  });
+});
+
+describe('GET /api/admin/media', () => {
+  it('lists pending items first with counts for every status', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    t.addMedia({ status: 'pending' });
+    t.addMedia({ status: 'pending' });
+    t.addMedia({ status: 'approved' });
+    t.addMedia({ status: 'hidden' });
+    t.addMedia({ status: 'processing', kind: 'video' });
+    t.addMedia({ status: 'uploading' });
+
+    const res = await t.send('GET', '/api/admin/media', { cookie });
+    const body = (await res.json()) as AdminMediaList;
+    expect(body.items).toHaveLength(2);
+    expect(body.items.every((i) => i.status === 'pending')).toBe(true);
+    expect(body.counts).toEqual({ uploading: 1, processing: 1, pending: 2, approved: 1, hidden: 1, rejected: 0 });
+    expect(body.nextCursor).toBeNull();
+  });
+
+  it('describes each item, including featured media that has no table', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const guest = t.addMedia({ status: 'approved' });
+    const featured = t.addMedia({ status: 'approved', featured: 1 });
+    const body = (await (await t.send('GET', '/api/admin/media?status=approved', { cookie })).json()) as AdminMediaList;
+    const byId = Object.fromEntries(body.items.map((i) => [i.id, i]));
+    expect(byId[guest]).toMatchObject({ kind: 'photo', status: 'approved', isFeatured: false, tableLabel: 'Table 1', sizeBytes: 1234 });
+    expect(byId[featured]).toMatchObject({ isFeatured: true, tableLabel: null });
+    expect(byId[guest]!.url).toContain(`raw/${guest}.jpg`);
+    expect(byId[guest]!.url).toContain('X-Amz-Signature');
+  });
+
+  it('filters by status and rejects statuses it does not list', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    t.addMedia({ status: 'hidden' });
+    t.addMedia({ status: 'pending' });
+    const hidden = (await (await t.send('GET', '/api/admin/media?status=hidden', { cookie })).json()) as AdminMediaList;
+    expect(hidden.items.map((i) => i.status)).toEqual(['hidden']);
+    for (const bad of ['uploading', 'rejected', 'bogus', 'pending&limit=0', 'pending&limit=500', 'pending&cursor=nope']) {
+      expect((await t.send('GET', `/api/admin/media?status=${bad}`, { cookie })).status).toBe(400);
+    }
+  });
+
+  it('pages newest first without gaps or repeats, even when timestamps tie', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const ids = [
+      t.addMedia({ createdAt: T0 + 1 }),
+      t.addMedia({ createdAt: T0 + 2 }),
+      t.addMedia({ createdAt: T0 + 2 }), // same millisecond as the previous one
+      t.addMedia({ createdAt: T0 + 3 }),
+      t.addMedia({ createdAt: T0 + 4 }),
+    ];
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const url: string = `/api/admin/media?status=pending&limit=2${cursor ? `&cursor=${cursor}` : ''}`;
+      const body = (await (await t.send('GET', url, { cookie })).json()) as AdminMediaList;
+      seen.push(...body.items.map((i) => i.id));
+      cursor = body.nextCursor;
+      pages++;
+    } while (cursor && pages < 10);
+    expect(pages).toBe(3);
+    expect([...seen].sort()).toEqual([...ids].sort());
+    expect(new Set(seen).size).toBe(5);
+    const createdAt = seen.map((id) => (t.db.prepare('SELECT created_at FROM media WHERE id = ?').get(id) as { created_at: number }).created_at);
+    expect(createdAt).toEqual([...createdAt].sort((a, b) => b - a));
+  });
+});
+
+describe('approve and hide', () => {
+  it('approves a pending upload and records when', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = t.addMedia({ status: 'pending' });
+    t.clock.now += 5000;
+    const res = await t.send('POST', `/api/admin/media/${id}/approve`, { body: {}, cookie });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id, status: 'approved' });
+    expect(t.row(id)).toMatchObject({ status: 'approved', approved_at: T0 + 5000 });
+  });
+
+  it('can bring a hidden item back, and hide an approved one', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const hidden = t.addMedia({ status: 'hidden' });
+    const approved = t.addMedia({ status: 'approved' });
+    expect((await t.send('POST', `/api/admin/media/${hidden}/approve`, { body: {}, cookie })).status).toBe(200);
+    expect((await t.send('POST', `/api/admin/media/${approved}/hide`, { body: {}, cookie })).status).toBe(200);
+    expect([t.row(hidden).status, t.row(approved).status]).toEqual(['approved', 'hidden']);
+  });
+
+  it('hiding an item also clears its pin', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = t.addMedia({ status: 'approved', pinned: 77 });
+    await t.send('POST', `/api/admin/media/${id}/hide`, { body: {}, cookie });
+    expect(t.row(id).pinned_at).toBeNull();
+  });
+
+  it('explains impossible moves with 409 and the current status', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const approved = t.addMedia({ status: 'approved' });
+    const processing = t.addMedia({ status: 'processing', kind: 'video' });
+    const uploading = t.addMedia({ status: 'uploading' });
+    const hidden = t.addMedia({ status: 'hidden' });
+
+    const again = await t.send('POST', `/api/admin/media/${approved}/approve`, { body: {}, cookie });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: 'invalid_transition', status: 'approved' });
+    expect((await t.send('POST', `/api/admin/media/${processing}/approve`, { body: {}, cookie })).status).toBe(409);
+    expect((await t.send('POST', `/api/admin/media/${uploading}/approve`, { body: {}, cookie })).status).toBe(409);
+    expect((await t.send('POST', `/api/admin/media/${hidden}/hide`, { body: {}, cookie })).status).toBe(409);
+    expect([t.row(processing).status, t.row(uploading).status]).toEqual(['processing', 'uploading']);
+  });
+
+  it('answers 404 for unknown and malformed ids', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    for (const id of ['0'.repeat(26), 'not-an-id', '..%2Fetc']) {
+      expect((await t.send('POST', `/api/admin/media/${id}/approve`, { body: {}, cookie })).status).toBe(404);
+    }
+  });
+});
+
+describe('bulk moderation', () => {
+  it('applies to every eligible item and reports the rest as skipped', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const pending = [t.addMedia(), t.addMedia(), t.addMedia()];
+    const alreadyApproved = t.addMedia({ status: 'approved' });
+    const res = await t.send('POST', '/api/admin/media/bulk', {
+      body: { ids: [...pending, alreadyApproved, '0'.repeat(26), pending[0]], action: 'approve' },
+      cookie,
+    });
+    expect(await res.json()).toEqual({ changed: 3, skipped: 2 });
+    expect(pending.map((id) => t.row(id).status)).toEqual(['approved', 'approved', 'approved']);
+  });
+
+  it('can hide in bulk', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const ids = [t.addMedia({ status: 'approved' }), t.addMedia({ status: 'pending' })];
+    expect(await (await t.send('POST', '/api/admin/media/bulk', { body: { ids, action: 'hide' }, cookie })).json()).toEqual({ changed: 2, skipped: 0 });
+  });
+
+  it('validates the request', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = '01M8MEP8T94NTG4GYJHTX78JCZ';
+    for (const body of [{ ids: [], action: 'approve' }, { ids: ['nope'], action: 'approve' }, { ids: [id], action: 'delete' }, { ids: Array(201).fill(id), action: 'hide' }, {}]) {
+      expect((await t.send('POST', '/api/admin/media/bulk', { body, cookie })).status).toBe(400);
+    }
+    expect((await t.send('POST', '/api/admin/media/bulk', { body: '{oops', cookie })).status).toBe(400);
+  });
+});
+
+describe('settings', () => {
+  it('reads defaults and applies partial updates', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    expect(await (await t.send('GET', '/api/admin/settings', { cookie })).json()).toEqual({
+      uploadsPaused: false,
+      featuredEveryN: Number(DEFAULT_SETTINGS.featured_every_n),
+      photoSeconds: Number(DEFAULT_SETTINGS.photo_seconds),
+    });
+    const res = await t.send('PATCH', '/api/admin/settings', { body: { uploadsPaused: true, photoSeconds: 12 }, cookie });
+    expect(await res.json()).toMatchObject({ uploadsPaused: true, photoSeconds: 12 });
+    expect(await (await t.send('GET', '/api/admin/settings', { cookie })).json()).toMatchObject({ uploadsPaused: true, photoSeconds: 12 });
+  });
+
+  it('rejects unknown keys, wrong types and out-of-range values', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    for (const body of [{ nope: 1 }, { autoApprovePhotos: true }, { uploadsPaused: 'yes' }, { featuredEveryN: 0 }, { photoSeconds: 999 }, { featuredEveryN: 2.5 }]) {
+      const res = await t.send('PATCH', '/api/admin/settings', { body, cookie });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe('invalid_request');
+    }
+    expect((await t.send('PATCH', '/api/admin/settings', { body: '{oops', cookie })).status).toBe(400);
+  });
+
+  it('pausing really stops guest uploads, and resuming restores them', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const init = { tableCode: t.tables[0]!.code, kind: 'photo', contentType: 'image/jpeg', sizeBytes: 1000 };
+    await t.send('PATCH', '/api/admin/settings', { body: { uploadsPaused: true }, cookie });
+    expect((await t.send('POST', '/api/uploads/init', { body: init })).status).toBe(409);
+    expect(await (await t.send('GET', `/api/tables/${t.tables[0]!.code}`)).json()).toMatchObject({ uploadsPaused: true });
+    await t.send('PATCH', '/api/admin/settings', { body: { uploadsPaused: false }, cookie });
+    expect((await t.send('POST', '/api/uploads/init', { body: init })).status).toBe(201);
+  });
+
+});
+
+describe('reject: permanent removal', () => {
+  /** An upload with real files in (fake) storage, as it would be after the browser's PUT. */
+  async function withFiles(t: ReturnType<typeof setup>, status: string, extraKeys: { web?: boolean; thumb?: boolean } = {}) {
+    const id = t.addMedia({ status });
+    await t.storage.putObject(`raw/${id}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
+    if (extraKeys.web) {
+      await t.storage.putObject(`web/${id}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
+      t.db.prepare('UPDATE media SET web_key = ? WHERE id = ?').run(`web/${id}.jpg`, id);
+    }
+    if (extraKeys.thumb) {
+      await t.storage.putObject(`thumb/${id}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
+      t.db.prepare('UPDATE media SET thumb_key = ? WHERE id = ?').run(`thumb/${id}.jpg`, id);
+    }
+    return id;
+  }
+
+  it('deletes the file from storage and marks the upload rejected', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = await withFiles(t, 'pending');
+    const res = await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id, status: 'rejected' });
+    expect(t.storage.objects.has(`raw/${id}.jpg`)).toBe(false);
+    expect(t.row(id).status).toBe('rejected');
+    expect(t.db.prepare('SELECT COUNT(*) AS n FROM media WHERE id = ?').get(id)).toEqual({ n: 1 }); // the record stays
+  });
+
+  it('removes every derived file too, and works from approved and hidden as well', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const approved = await withFiles(t, 'approved', { web: true, thumb: true });
+    const hidden = await withFiles(t, 'hidden', { web: true });
+    expect((await t.send('POST', `/api/admin/media/${approved}/reject`, { body: {}, cookie })).status).toBe(200);
+    expect((await t.send('POST', `/api/admin/media/${hidden}/reject`, { body: {}, cookie })).status).toBe(200);
+    expect(t.storage.objects.size).toBe(0);
+    expect([t.row(approved).status, t.row(hidden).status]).toEqual(['rejected', 'rejected']);
+  });
+
+  it('clears a pin, and rejected items leave every list', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = t.addMedia({ status: 'approved', pinned: 5 });
+    await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
+    expect(t.row(id).pinned_at).toBeNull();
+    const list = (await (await t.send('GET', '/api/admin/media?status=approved', { cookie })).json()) as AdminMediaList;
+    expect(list.items).toHaveLength(0);
+    expect(list.counts.rejected).toBe(1);
+  });
+
+  it('leaves unfinished uploads alone and cannot reject twice', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const uploading = await withFiles(t, 'uploading');
+    const processing = await withFiles(t, 'processing');
+    const done = await withFiles(t, 'pending');
+    await t.send('POST', `/api/admin/media/${done}/reject`, { body: {}, cookie });
+    for (const id of [uploading, processing, done]) {
+      const res = await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
+      expect(res.status).toBe(409);
+    }
+    expect(t.storage.objects.has(`raw/${uploading}.jpg`)).toBe(true);
+    expect(t.storage.objects.has(`raw/${processing}.jpg`)).toBe(true);
+    expect((await t.send('POST', `/api/admin/media/${'0'.repeat(26)}/reject`, { body: {}, cookie })).status).toBe(404);
+  });
+
+  it('keeps the upload as it was if its file cannot be deleted, so it can be retried', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = await withFiles(t, 'pending');
+    t.storage.failRemoveKeys.add(`raw/${id}.jpg`);
+    const res = await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: string }).error).toBe('storage_unavailable');
+    expect(t.row(id).status).toBe('pending');
+    expect(t.storage.objects.has(`raw/${id}.jpg`)).toBe(true);
+
+    t.storage.failRemoveKeys.clear();
+    expect((await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie })).status).toBe(200);
+  });
+
+  it('rejects in bulk, reporting what failed and what was skipped', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const a = await withFiles(t, 'hidden');
+    const b = await withFiles(t, 'hidden');
+    const stuck = await withFiles(t, 'hidden');
+    const processing = await withFiles(t, 'processing');
+    t.storage.failRemoveKeys.add(`raw/${stuck}.jpg`);
+    const res = await t.send('POST', '/api/admin/media/bulk', { body: { ids: [a, b, stuck, processing, a], action: 'reject' }, cookie });
+    expect(await res.json()).toEqual({ changed: 2, skipped: 1, failed: 1 });
+    expect([t.row(a).status, t.row(b).status, t.row(stuck).status, t.row(processing).status]).toEqual(['rejected', 'rejected', 'hidden', 'processing']);
+    expect(t.storage.objects.has(`raw/${stuck}.jpg`)).toBe(true);
+  });
+});
+
+describe('thumbnail links follow the address the browser used', () => {
+  it('uses the browser host on the storage port when enabled', async () => {
+    const db = freshDb();
+    const storage = new MemoryStorage();
+    const app = createApp({
+      config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test' },
+      db,
+      storage,
+      logger: createLogger('silent'),
+      admin: ENABLED,
+      clock: () => T0,
+      publicStoragePort: 9000,
+    });
+    const login = await app.request('/api/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passcode: PASSCODE }) });
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    seedTables(db, { count: 1 });
+    db.prepare("INSERT INTO media (id, seating_table_id, kind, status, content_type, raw_key, created_at) VALUES (?, 1, 'photo', 'pending', 'image/jpeg', 'raw/x.jpg', ?)").run(newMediaId(T0), T0);
+    const list = async (host: string) => {
+      const res = await app.request('/api/admin/media', { headers: { cookie, 'x-forwarded-host': host } });
+      return ((await res.json()) as AdminMediaList).items[0]!.url;
+    };
+    expect(await list('192.168.101.104:5173')).toMatch(/^http:\/\/192\.168\.101\.104:9000\//);
+    expect(await list('192.168.3.35:5173')).toMatch(/^http:\/\/192\.168\.3\.35:9000\//);
+  });
+});
