@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   MEDIA_STATUSES,
+  type AdminDisplayScreen,
   type AdminListStatus,
   type AdminMediaItem,
   type AppSettings,
@@ -49,6 +50,7 @@ const tab = ref<AdminListStatus>('pending');
 const items = ref<AdminMediaItem[]>([]);
 const counts = ref(zeroCounts());
 const settings = ref<AppSettings | null>(null);
+const screens = ref<AdminDisplayScreen[]>([]);
 const busy = ref(new Set<string>());
 const error = ref('');
 const now = ref(Date.now());
@@ -85,6 +87,11 @@ async function refresh() {
     counts.value = result.counts;
     now.value = Date.now();
     error.value = '';
+    try {
+      screens.value = (await adminApi.displayScreens()).screens;
+    } catch {
+      /* the screens panel is a convenience; never let it break moderation */
+    }
   } catch (e) {
     handleFailure(e);
   } finally {
@@ -135,6 +142,27 @@ async function act(item: AdminMediaItem, action: ModerationAction) {
     next.delete(item.id);
     busy.value = next;
   }
+}
+
+/** Skip what a venue screen is showing. */
+async function nextOnScreen(screen: string) {
+  try {
+    await adminApi.nextOnScreen(screen);
+    await refresh();
+  } catch (e) {
+    handleFailure(e);
+  }
+}
+
+/** Take the photo that is on a venue screen off the screen (the screen moves on by itself). */
+async function hideOnScreen(screen: AdminDisplayScreen) {
+  if (!screen.current) return;
+  try {
+    await adminApi.moderate(screen.current.id, 'hide');
+  } catch (e) {
+    handleFailure(e);
+  }
+  await refresh();
 }
 
 async function approveAll() {
@@ -243,6 +271,42 @@ const emptyText = computed(
           {{ settings.uploadsPaused ? 'Uploads paused: tap to resume' : 'Pause uploads' }}
         </button>
       </div>
+
+      <section v-if="screens.length > 0" class="mt-4 rounded-xl border border-line bg-white p-3" aria-label="Venue screens">
+        <h2 class="text-sm font-semibold text-muted">On the big screen now</h2>
+        <ul class="mt-2 flex flex-col gap-3">
+          <li v-for="s in screens" :key="s.screen" class="flex items-center gap-3" :data-screen="s.screen">
+            <img
+              v-if="s.current && s.current.kind === 'photo'"
+              :src="s.current.url"
+              alt=""
+              class="h-16 w-16 shrink-0 rounded-lg object-cover"
+            />
+            <div v-else class="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-paper text-xs text-muted">
+              {{ s.current ? 'Video' : 'Empty' }}
+            </div>
+            <div class="min-w-0 flex-1">
+              <p class="font-medium">Screen {{ s.screen }}</p>
+              <p class="truncate text-sm text-muted">{{ s.current?.tableLabel ?? (s.current ? 'Ours' : 'Nothing yet') }}</p>
+            </div>
+            <button
+              type="button"
+              class="min-h-12 rounded-lg border border-line px-3 font-medium"
+              @click="nextOnScreen(s.screen)"
+            >
+              Next
+            </button>
+            <button
+              v-if="s.current"
+              type="button"
+              class="min-h-12 rounded-lg border border-line px-3 font-medium"
+              @click="hideOnScreen(s)"
+            >
+              Hide
+            </button>
+          </li>
+        </ul>
+      </section>
 
       <div class="mt-5 flex flex-wrap items-center gap-2" role="tablist">
         <button

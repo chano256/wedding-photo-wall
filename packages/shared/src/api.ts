@@ -82,3 +82,40 @@ export interface AppSettings {
   featuredEveryN: number;
   photoSeconds: number;
 }
+
+/* ---------------------------------- venue display ---------------------------------- */
+
+/** One thing to show on the venue screen. `url` is a temporary link to the display-ready file. */
+export interface DisplayItem {
+  id: string;
+  kind: MediaKind;
+  url: string;
+  caption: string | null;
+  /** Our own (featured) media rather than a guest upload. */
+  featured: boolean;
+}
+
+/**
+ * GET /api/display/playlist?screen=<name>&current=<media id>
+ * `items` holds approved guest media newest first, then featured media. The screen decides the
+ * order it plays them in (new guest items first, one featured item every `featuredEveryN`).
+ * `skip` changes whenever an admin presses Next for this screen.
+ */
+export interface DisplayPlaylist {
+  items: DisplayItem[];
+  photoSeconds: number;
+  featuredEveryN: number;
+  skip: number;
+}
+
+/** A screen that polled recently, as listed to the admin by GET /api/admin/display. */
+export interface AdminDisplayScreen {
+  screen: string;
+  secondsSinceSeen: number;
+  /** What it is showing now (null before its first item, or if that item no longer exists). */
+  current: AdminMediaItem | null;
+}
+
+export interface AdminDisplayState {
+  screens: AdminDisplayScreen[];
+}

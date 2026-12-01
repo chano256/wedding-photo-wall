@@ -1,0 +1,86 @@
+import type { DisplayItem, DisplayPlaylist } from '@wedding/shared';
+import { Hono } from 'hono';
+import type { DB } from '../db';
+import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
+import { MEDIA_ID_PATTERN } from '../ids';
+import { publicEndpointFromRequest } from '../public-endpoint';
+import { readSettings } from '../settings';
+import type { Storage } from '../storage';
+
+export interface DisplayDeps {
+  db: DB;
+  storage: Storage;
+  state: DisplayState;
+  now?: () => number;
+  /** Development: build storage links from the browser's own host on this port. */
+  publicStoragePort?: number;
+}
+
+/** More than a night's worth for ~200 guests; keeps the response and signing work bounded. */
+const MAX_GUEST_ITEMS = 1000;
+const MAX_FEATURED_ITEMS = 200;
+
+interface Row {
+  id: string;
+  kind: 'photo' | 'video';
+  caption: string | null;
+  is_featured: number;
+  raw_key: string;
+  web_key: string | null;
+}
+
+/**
+ * Public on purpose (the screen is a plain browser tab with no login) but it only ever lists
+ * media an admin approved, and the links it hands out expire.
+ */
+export function displayRoutes({ db, storage, state, now = Date.now, publicStoragePort }: DisplayDeps) {
+  const app = new Hono();
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  });
+
+  app.get('/playlist', async (c) => {
+    const screenParam = c.req.query('screen') ?? '1';
+    const screen = SCREEN_NAME_PATTERN.test(screenParam) ? screenParam : '1';
+    const currentParam = c.req.query('current');
+    const current = currentParam && MEDIA_ID_PATTERN.test(currentParam) ? currentParam : null;
+    const skip = state.touch(screen, current, now());
+
+    const select = db.prepare(
+      `SELECT id, kind, caption, is_featured, raw_key, web_key FROM media
+        WHERE status = 'approved' AND is_featured = @featured
+        ORDER BY approved_at DESC, id DESC LIMIT @limit`,
+    );
+    const guest = select.all({ featured: 0, limit: MAX_GUEST_ITEMS }) as Row[];
+    // Featured media keeps a stable order (oldest first) so the loop is predictable.
+    const featured = db
+      .prepare(
+        `SELECT id, kind, caption, is_featured, raw_key, web_key FROM media
+          WHERE status = 'approved' AND is_featured = 1 ORDER BY created_at ASC, id ASC LIMIT ?`,
+      )
+      .all(MAX_FEATURED_ITEMS) as Row[];
+
+    const publicEndpoint = publicStoragePort ? publicEndpointFromRequest(c, publicStoragePort) : undefined;
+    const items: DisplayItem[] = await Promise.all(
+      [...guest, ...featured].map(async (r) => ({
+        id: r.id,
+        kind: r.kind,
+        url: await storage.presignGet(r.web_key ?? r.raw_key, undefined, publicEndpoint),
+        caption: r.caption,
+        featured: r.is_featured === 1,
+      })),
+    );
+
+    const settings = readSettings(db);
+    return c.json<DisplayPlaylist>({
+      items,
+      photoSeconds: settings.photoSeconds,
+      featuredEveryN: settings.featuredEveryN,
+      skip,
+    });
+  });
+
+  return app;
+}

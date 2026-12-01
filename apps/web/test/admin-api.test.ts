@@ -39,6 +39,14 @@ describe('admin api client', () => {
     expect(r.calls[2]?.init?.method).toBe('POST');
   });
 
+  it('reads the screens and presses Next on one by name', async () => {
+    const r = recorder();
+    await r.api.displayScreens();
+    await r.api.nextOnScreen('2');
+    expect(r.calls.map((c) => c.url)).toEqual(['/api/admin/display', '/api/admin/display/2/next']);
+    expect(r.calls[1]?.init?.method).toBe('POST');
+  });
+
   it('sends bulk actions and settings changes as JSON', async () => {
     const r = recorder();
     await r.api.bulk(['a', 'b'], 'hide');

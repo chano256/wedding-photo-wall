@@ -1,4 +1,5 @@
 import type {
+  AdminDisplayState,
   AdminListStatus,
   AdminMediaList,
   AdminSession,
@@ -17,6 +18,8 @@ export interface AdminApi {
   listMedia(status: AdminListStatus, limit?: number): Promise<AdminMediaList>;
   moderate(id: string, action: ModerationAction): Promise<ModerationResult>;
   bulk(ids: string[], action: ModerationAction): Promise<BulkModerationResult>;
+  displayScreens(): Promise<AdminDisplayState>;
+  nextOnScreen(screen: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
   patchSettings(patch: SettingsPatch): Promise<AppSettings>;
 }
@@ -36,6 +39,10 @@ export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): 
     listMedia: (status, limit = 200) => request<AdminMediaList>(`${base}/media?status=${status}&limit=${limit}`),
     moderate: (id, action) => request<ModerationResult>(`${base}/media/${encodeURIComponent(id)}/${action}`, jsonPost()),
     bulk: (ids, action) => request<BulkModerationResult>(`${base}/media/bulk`, jsonPost({ ids, action })),
+    displayScreens: () => request<AdminDisplayState>(`${base}/display`),
+    nextOnScreen: async (screen) => {
+      await request(`${base}/display/${encodeURIComponent(screen)}/next`, jsonPost());
+    },
     getSettings: () => request<AppSettings>(`${base}/settings`),
     patchSettings: (patch) =>
       request<AppSettings>(`${base}/settings`, {

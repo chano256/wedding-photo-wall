@@ -4,6 +4,7 @@ import {
   bulkModerationSchema,
   MEDIA_STATUSES,
   settingsPatchSchema,
+  type AdminDisplayState,
   type AdminMediaItem,
   type AdminMediaList,
   type AdminSession,
@@ -20,6 +21,7 @@ import type { AdminConfig } from '../admin/config';
 import { moderate, resultingStatus } from '../admin/moderation';
 import { createSessionToken, safeEqual, SESSION_COOKIE, verifySessionToken } from '../admin/session';
 import type { DB } from '../db';
+import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
 import { isHttps } from '../device';
 import { fail } from '../http';
 import { MEDIA_ID_PATTERN } from '../ids';
@@ -37,6 +39,8 @@ export interface AdminDeps {
   now?: () => number;
   /** Development: build thumbnail links from the browser's own host on this port. */
   publicStoragePort?: number;
+  /** What the venue screens are showing (shared with the public display routes). */
+  displayState?: DisplayState;
 }
 
 // 5 wrong passcodes within 10 minutes lock login for one minute. Short on purpose: anyone who can
@@ -87,7 +91,7 @@ const invalid = (c: Context, error: z.ZodError) =>
     400,
   );
 
-export function adminRoutes({ db, storage, logger, admin, now = Date.now, publicStoragePort }: AdminDeps) {
+export function adminRoutes({ db, storage, logger, admin, now = Date.now, publicStoragePort, displayState = new DisplayState() }: AdminDeps) {
   const app = new Hono();
 
   app.use('*', async (c, next) => {
@@ -166,7 +170,20 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
   });
 
   // Everything below needs a valid session.
-  for (const path of ['/media', '/media/*', '/settings']) app.use(path, requireAdmin, requireJson);
+  for (const path of ['/media', '/media/*', '/settings', '/display', '/display/*']) app.use(path, requireAdmin, requireJson);
+
+  const toItem = async (r: MediaRow, publicEndpoint: string | undefined): Promise<AdminMediaItem> => ({
+    id: r.id,
+    kind: r.kind,
+    status: r.status,
+    isFeatured: r.is_featured === 1,
+    caption: r.caption,
+    tableLabel: r.label,
+    sizeBytes: r.size_bytes,
+    createdAt: r.created_at,
+    approvedAt: r.approved_at,
+    url: await storage.presignGet(r.raw_key, undefined, publicEndpoint),
+  });
 
   /* ------------------------------ moderation ------------------------------ */
 
@@ -194,20 +211,7 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
 
     const page = rows.slice(0, limit);
     const publicEndpoint = publicStoragePort ? publicEndpointFromRequest(c, publicStoragePort) : undefined;
-    const items: AdminMediaItem[] = await Promise.all(
-      page.map(async (r) => ({
-        id: r.id,
-        kind: r.kind,
-        status: r.status,
-        isFeatured: r.is_featured === 1,
-        caption: r.caption,
-        tableLabel: r.label,
-        sizeBytes: r.size_bytes,
-        createdAt: r.created_at,
-        approvedAt: r.approved_at,
-        url: await storage.presignGet(r.raw_key, undefined, publicEndpoint),
-      })),
-    );
+    const items = await Promise.all(page.map((r) => toItem(r, publicEndpoint)));
 
     const counts = Object.fromEntries(MEDIA_STATUSES.map((s) => [s, 0])) as Record<MediaStatus, number>;
     for (const row of db.prepare('SELECT status, COUNT(*) AS n FROM media GROUP BY status').all() as {
@@ -256,6 +260,41 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
       return c.json<ModerationResult>({ id, status: resultingStatus(action) as MediaStatus });
     });
   }
+
+  /* ------------------------------ venue display ------------------------------ */
+
+  // Which screens are polling and what each shows, so the helper can hide it or press Next.
+  app.get('/display', async (c) => {
+    const publicEndpoint = publicStoragePort ? publicEndpointFromRequest(c, publicStoragePort) : undefined;
+    const screens = await Promise.all(
+      displayState.active(now()).map(async (s) => {
+        const row = s.current
+          ? (db
+              .prepare(
+                `SELECT m.id, m.kind, m.status, m.is_featured, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
+                   FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id WHERE m.id = ?`,
+              )
+              .get(s.current) as MediaRow | undefined)
+          : undefined;
+        return {
+          screen: s.screen,
+          secondsSinceSeen: s.secondsSinceSeen,
+          current: row ? await toItem(row, publicEndpoint) : null,
+        };
+      }),
+    );
+    return c.json<AdminDisplayState>({ screens });
+  });
+
+  // Skip what a screen is showing. The screen notices on its next poll (within a few seconds).
+  app.post('/display/:screen/next', (c) => {
+    const screen = c.req.param('screen');
+    if (!SCREEN_NAME_PATTERN.test(screen)) return fail(c, 404, 'not_found', 'We could not find that screen.');
+    const skip = displayState.skip(screen, now());
+    if (skip === null) return fail(c, 404, 'not_found', 'That screen is not connected right now.');
+    logger.info({ screen }, 'display: next');
+    return c.json({ screen, skip });
+  });
 
   /* -------------------------------- settings -------------------------------- */
 

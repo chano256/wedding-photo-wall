@@ -44,7 +44,10 @@ Each table gets a random code; its QR points to `/t/<code>`. Use `--base-url htt
 4. On the **Approved** tab, **Hide** takes a photo off the screen but keeps it; it can be approved again from the **Hidden** tab.
 5. **Pause uploads** stops guests from uploading until you resume.
 
-There is deliberately no auto-approve: every photo is checked by a person. Without a passcode the admin area does not exist (it never falls back to a default). Approved photos are not shown anywhere yet: the venue display is Phase 4.
+There is deliberately no auto-approve: every photo is checked by a person. Without a passcode the admin area does not exist (it never falls back to a default). 
+
+## Venue display
+Open `http://localhost:5173/display` (or `<domain>/display`) in Chrome on the laptop connected to the big screen; press F11 for full screen. A second or third screen uses `/display?screen=2`, `/display?screen=3`. Approved photos appear within about 5 seconds. On the admin page the **On the big screen now** panel shows what each screen is showing, with **Next** and **Hide**.
 
 ## See what guests uploaded
 The admin page lists everything, but from the terminal:

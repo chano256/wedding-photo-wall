@@ -1,0 +1,175 @@
+import type { AdminDisplayState, DisplayPlaylist } from '@wedding/shared';
+import { describe, expect, it } from 'vitest';
+import type { AdminConfig } from '../src/admin/config';
+import { createApp } from '../src/app';
+import { SCREEN_ACTIVE_MS } from '../src/display-state';
+import { newMediaId } from '../src/ids';
+import { createLogger } from '../src/logger';
+import { seedTables } from '../src/tables';
+import { freshDb } from './helpers';
+import { MemoryStorage } from './memory-storage';
+
+const T0 = 1_800_000_000_000;
+const PASSCODE = 'correct-horse-battery';
+const ADMIN: AdminConfig = {
+  enabled: true,
+  passcode: PASSCODE,
+  sessionSecret: Buffer.from('k'.repeat(32)),
+  sessionTtlMs: 12 * 3_600_000,
+};
+
+function setup() {
+  const db = freshDb();
+  const clock = { now: T0 };
+  const tables = seedTables(db, { count: 1 }).created;
+  const app = createApp({
+    config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test' },
+    db,
+    storage: new MemoryStorage(),
+    logger: createLogger('silent'),
+    admin: ADMIN,
+    clock: () => clock.now,
+  });
+  let n = 0;
+  function add(over: { status?: string; featured?: boolean; approvedAt?: number; webKey?: string | null; kind?: string } = {}) {
+    const createdAt = T0 + ++n;
+    const id = newMediaId(createdAt);
+    db.prepare(
+      `INSERT INTO media (id, seating_table_id, device_id, kind, status, is_featured, content_type, raw_key, web_key, size_bytes, created_at, approved_at)
+       VALUES (?, ?, 'dev', ?, ?, ?, 'image/jpeg', ?, ?, 10, ?, ?)`,
+    ).run(
+      id,
+      over.featured ? null : tables[0]!.id,
+      over.kind ?? 'photo',
+      over.status ?? 'approved',
+      over.featured ? 1 : 0,
+      `raw/${id}.jpg`,
+      over.webKey ?? null,
+      createdAt,
+      over.approvedAt ?? createdAt,
+    );
+    return id;
+  }
+  const playlist = async (query = '') => {
+    const res = await app.request(`/api/display/playlist${query}`);
+    return { res, body: (await res.json()) as DisplayPlaylist };
+  };
+  const login = async () => {
+    const res = await app.request('/api/admin/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passcode: PASSCODE }),
+    });
+    return (res.headers.get('set-cookie') ?? '').split(';')[0]!;
+  };
+  const admin = (method: string, path: string, cookie: string) =>
+    app.request(path, { method, headers: { cookie, 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
+  return { app, db, clock, add, playlist, login, admin };
+}
+
+describe('GET /api/display/playlist', () => {
+  it('is empty before anything is approved, and never lists unapproved media', async () => {
+    const t = setup();
+    for (const status of ['uploading', 'processing', 'pending', 'hidden', 'rejected']) t.add({ status });
+    const { res, body } = await t.playlist();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(body.items).toEqual([]);
+    expect(body).toMatchObject({ photoSeconds: 8, featuredEveryN: 4, skip: 0 });
+  });
+
+  it('lists guest media newest approved first, then featured media oldest first', async () => {
+    const t = setup();
+    const a = t.add({ approvedAt: T0 + 100 });
+    const b = t.add({ approvedAt: T0 + 300 });
+    const c = t.add({ approvedAt: T0 + 200 });
+    const f1 = t.add({ featured: true });
+    const f2 = t.add({ featured: true });
+    const { body } = await t.playlist();
+    expect(body.items.map((i) => i.id)).toEqual([b, c, a, f1, f2]);
+    expect(body.items.map((i) => i.featured)).toEqual([false, false, false, true, true]);
+    expect(body.items[0]!.url).toContain(`raw/${b}.jpg`);
+  });
+
+  it('prefers the display-ready file when there is one', async () => {
+    const t = setup();
+    const id = t.add({ kind: 'video', webKey: 'web/x.mp4' });
+    const { body } = await t.playlist();
+    expect(body.items[0]).toMatchObject({ id, kind: 'video' });
+    expect(body.items[0]!.url).toContain('web/x.mp4');
+  });
+
+  it('a hidden item leaves the playlist at once', async () => {
+    const t = setup();
+    const id = t.add();
+    expect((await t.playlist()).body.items).toHaveLength(1);
+    t.db.prepare("UPDATE media SET status = 'hidden' WHERE id = ?").run(id);
+    expect((await t.playlist()).body.items).toHaveLength(0);
+  });
+
+  it('reflects the loop settings', async () => {
+    const t = setup();
+    t.db.prepare("UPDATE settings SET value = '12' WHERE key = 'photo_seconds'").run();
+    t.db.prepare("UPDATE settings SET value = '3' WHERE key = 'featured_every_n'").run();
+    expect((await t.playlist()).body).toMatchObject({ photoSeconds: 12, featuredEveryN: 3 });
+  });
+});
+
+describe('admin view of the screens', () => {
+  it('requires a login', async () => {
+    const t = setup();
+    expect((await t.app.request('/api/admin/display')).status).toBe(401);
+    expect((await t.app.request('/api/admin/display/1/next', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(401);
+  });
+
+  it('shows each screen and what it is showing', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = t.add();
+    await t.playlist(`?screen=2&current=${id}`);
+    await t.playlist('?screen=1');
+    t.clock.now += 5000;
+    const body = (await (await t.admin('GET', '/api/admin/display', cookie)).json()) as AdminDisplayState;
+    expect(body.screens.map((s) => s.screen)).toEqual(['1', '2']);
+    expect(body.screens[0]).toMatchObject({ current: null, secondsSinceSeen: 5 });
+    expect(body.screens[1]!.current).toMatchObject({ id, status: 'approved' });
+  });
+
+  it('forgets screens that stopped polling', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    await t.playlist('?screen=1');
+    t.clock.now += SCREEN_ACTIVE_MS + 1;
+    expect(((await (await t.admin('GET', '/api/admin/display', cookie)).json()) as AdminDisplayState).screens).toEqual([]);
+  });
+
+  it('Next bumps only that screen, and the screen sees it on its next poll', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    await t.playlist('?screen=1');
+    await t.playlist('?screen=2');
+    const res = await t.admin('POST', '/api/admin/display/1/next', cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ screen: '1', skip: 1 });
+    expect((await t.playlist('?screen=1')).body.skip).toBe(1);
+    expect((await t.playlist('?screen=2')).body.skip).toBe(0);
+  });
+
+  it('Next on an unknown or disconnected screen is a 404', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    expect((await t.admin('POST', '/api/admin/display/9/next', cookie)).status).toBe(404);
+    await t.playlist('?screen=9');
+    t.clock.now += SCREEN_ACTIVE_MS + 1;
+    expect((await t.admin('POST', '/api/admin/display/9/next', cookie)).status).toBe(404);
+    expect((await t.admin('POST', '/api/admin/display/bad%20name/next', cookie)).status).toBe(404);
+  });
+
+  it('ignores malformed screen and current values instead of failing', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    expect((await t.playlist('?screen=<script>&current=nope')).res.status).toBe(200);
+    const body = (await (await t.admin('GET', '/api/admin/display', cookie)).json()) as AdminDisplayState;
+    expect(body.screens).toMatchObject([{ screen: '1', current: null }]);
+  });
+});

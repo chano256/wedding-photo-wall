@@ -5,8 +5,10 @@ import { Hono } from 'hono';
 import type { AdminConfig } from './admin/config';
 import type { Config } from './config';
 import type { DB } from './db';
+import { DisplayState } from './display-state';
 import type { Logger } from './logger';
 import { adminRoutes } from './routes/admin';
+import { displayRoutes } from './routes/display';
 import { healthRoutes } from './routes/health';
 import { tableRoutes } from './routes/tables';
 import { uploadRoutes, type UploadOptions } from './routes/uploads';
@@ -63,7 +65,9 @@ export function createApp({
   app.route('/api/health', healthRoutes({ db, storage, version: config.APP_VERSION, startedAt }));
 
   app.route('/api/tables', tableRoutes({ db, newDeviceId: uploads?.newDeviceId }));
-  app.route('/api/admin', adminRoutes({ db, storage, logger, admin, now: clock, publicStoragePort }));
+  const displayState = new DisplayState();
+  app.route('/api/display', displayRoutes({ db, storage, state: displayState, now: clock, publicStoragePort }));
+  app.route('/api/admin', adminRoutes({ db, storage, logger, admin, now: clock, publicStoragePort, displayState }));
   app.route('/api/uploads', uploadRoutes({ db, storage, logger, publicStoragePort, ...uploads }));
 
   // Anything else under /api is a JSON 404 (never the SPA shell).
