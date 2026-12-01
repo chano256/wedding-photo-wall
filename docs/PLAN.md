@@ -40,7 +40,7 @@ Every table has a printed QR card. Guests scan it with their phone camera (no ap
 | Storage | S3-compatible object storage: RustFS locally (MinIO's community edition is discontinued), Cloudflare R2 in production, selected by environment config |
 | Uploads | Direct from phone to storage via presigned PUT URLs; the server never proxies file bytes |
 | Live updates | Display polls the server every ~5 seconds (no WebSockets) |
-| Video | Max 10 seconds, max ~30 MB, transcoded to H.264 720p for the display |
+| Video | Max 10 seconds, max 50 MB, transcoded to H.264 720p for the display |
 | Moderation | Mandatory manual approval before anything appears. **No auto-approve.** |
 | Deletion | **No delete/reject in the app.** Admin can only Approve or Hide (reversible). Everything is kept until the owner reviews it all after the wedding and deletes by hand. R2 storage is not a concern at ~200 guests. |
 | Admin access | `/admin` protected by a long `ADMIN_PASSCODE` (12+ chars). The secret URL segment was dropped. |
@@ -173,19 +173,19 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 
 ## 12. Timeline
 
-| Phase | Work | Done when |
-|---|---|---|
-| 1 | Repo, Docker Compose, local S3 storage, SQLite schema | **Done** (see docs/HANDOFF.md) |
-| 2 | Upload slice on real phones | Photo scan-to-storage works on LAN |
-| 3 | Admin moderation and featured media | Approve/hide/pause work |
-| 4 | Display loop | Interleaved loop runs smoothly |
-| 5 | Video pipeline | iPhone clip plays on display |
-| 6 | Hardening and backups | Rate limits and validation in place |
-| 7 | Local load and chaos testing | All acceptance criteria met |
-| 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain |
-| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified |
-| 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this |
-| 11 | Buffer, runbook, role briefing | Everyone knows their job |
+| Phase | Work | Done when | Status |
+|---|---|---|---|
+| 1 | Repo, Docker Compose, local S3 storage, SQLite schema | Storage smoke test & health checks pass | **Done** |
+| 2 | Upload slice on real phones | Photo scan-to-storage works on LAN | **Code done** (real-phone LAN test pending) |
+| 3 | Admin moderation and featured media | Approve/hide/pause, featured uploads, pinning, loop settings work | **Done** |
+| 4 | Display loop | Multi-screen interleaved loop & admin Next/Hide panel run smoothly | **Done** (real venue screen test pending) |
+| 5 | Video pipeline | iPhone clip transcoded to H.264 720p + poster & plays on display | **Code done** (local `ffmpeg` e2e & real iPhone HEVC test pending) |
+| 6 | Hardening and backups | Stale upload cleanup, SQLite `.backup` + S3 backup, rate limits, Sentry | **Next** |
+| 7 | Local load and chaos testing | All acceptance criteria met | Not started |
+| 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain | Not started |
+| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | Not started |
+| 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | Not started |
+| 11 | Buffer, runbook, role briefing | Everyone knows their job | Not started |
 
 ## 13. After the wedding
 
