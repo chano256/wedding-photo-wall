@@ -74,8 +74,6 @@ export interface ModerationResult {
 export interface BulkModerationResult {
   changed: number;
   skipped: number;
-  /** Items whose files could not be deleted from storage (reject only); they are left as they were. */
-  failed?: number;
 }
 
 /** Current settings, as returned by GET/PATCH /api/admin/settings. */

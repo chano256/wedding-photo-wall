@@ -223,14 +223,15 @@ try {
     await waitText(admin, `Pending (${pending0 - 1})`);
     check('admin: Approve moves an upload out of Pending', count('approved') >= 1 && count('pending') === pending0 - 1);
 
-    // reject one: the file is DELETED from storage, not just hidden
-    const rejectedBefore = idsWith('rejected');
-    await clickButton(admin, 'Reject', 'ul li:first-child');
+    // hide one pending upload: the file is KEPT (nothing is ever deleted from the admin)
+    const hiddenPending = idsWith('hidden');
+    await clickButton(admin, 'Hide', 'ul li:first-child');
     await waitText(admin, `Pending (${pending0 - 2})`);
-    const newlyRejected = [...idsWith('rejected')].filter((id) => !rejectedBefore.has(id));
-    const rejectedKey = newlyRejected.length === 1 ? db.prepare('SELECT raw_key FROM media WHERE id = ?').get(newlyRejected[0]).raw_key : null;
-    check('admin: Reject marks the upload rejected', newlyRejected.length === 1);
-    check('admin: Reject deletes the file from storage', rejectedKey !== null && !(await objectExists(rejectedKey)));
+    const newlyHidden = [...idsWith('hidden')].filter((id) => !hiddenPending.has(id));
+    const hiddenKey = newlyHidden.length === 1 ? db.prepare('SELECT raw_key FROM media WHERE id = ?').get(newlyHidden[0]).raw_key : null;
+    check('admin: Hide on a pending upload marks it hidden', newlyHidden.length === 1);
+    check('admin: Hide keeps the file in storage', hiddenKey !== null && (await objectExists(hiddenKey)));
+    check('admin: there is no Reject or Delete button', !/Reject|Delete/.test(await bodyText(admin)));
 
     // approve everything left
     await clickButton(admin, 'Approve all');
@@ -246,34 +247,19 @@ try {
     check('admin: the Approved tab lists every approved upload', true);
     await admin.screenshot({ path: OUT + 'shot-admin-approved.png' });
 
-    // hide keeps the file; delete from the Hidden tab removes it
+    // hide an approved photo, then bring it back from the Hidden tab
     const hiddenBefore = idsWith('hidden');
     await clickButton(admin, 'Hide', 'ul li:first-child');
-    await waitText(admin, 'Hidden (1)');
+    await waitText(admin, 'Hidden (2)');
     const hid = [...idsWith('hidden')].filter((id) => !hiddenBefore.has(id));
     const hidKey = db.prepare('SELECT raw_key FROM media WHERE id = ?').get(hid[0]).raw_key;
     check('admin: Hide takes a photo off the screen but keeps the file', hid.length === 1 && (await objectExists(hidKey)));
     await clickButton(admin, 'Hidden');
-    await waitText(admin, 'Delete all (1)');
-    await clickButton(admin, 'Delete', 'ul li:first-child');
-    await waitText(admin, 'Hidden (0)');
-    check('admin: Delete on a hidden photo removes the file for good', count('hidden') === 0 && db.prepare('SELECT status FROM media WHERE id = ?').get(hid[0]).status === 'rejected' && !(await objectExists(hidKey)));
-
-    // hide two more, then delete them all at once
-    await clickButton(admin, 'Approved');
-    await waitText(admin, `Approved (${count('approved')})`);
-    await admin.waitForSelector('ul > li'); // the list loads after the tab's count is already shown
-    await clickButton(admin, 'Hide', 'ul li:first-child');
+    await admin.waitForSelector('ul > li');
+    check('admin: the Hidden tab offers Approve but no Delete', !(await bodyText(admin)).includes('Delete'));
+    await clickButton(admin, 'Approve', 'ul li:first-child');
     await waitText(admin, 'Hidden (1)');
-    await clickButton(admin, 'Hide', 'ul li:first-child');
-    await waitText(admin, 'Hidden (2)');
-    const toPurge = [...idsWith('hidden')].map((id) => db.prepare('SELECT raw_key FROM media WHERE id = ?').get(id).raw_key);
-    await clickButton(admin, 'Hidden');
-    await waitText(admin, 'Delete all (2)');
-    await clickButton(admin, 'Delete all');
-    await waitText(admin, 'Hidden (0)');
-    const gone = await Promise.all(toPurge.map(async (k) => !(await objectExists(k))));
-    check('admin: Delete all removes every hidden photo from storage', count('hidden') === 0 && gone.every(Boolean), `${gone.filter(Boolean).length}/${gone.length} files gone`);
+    check('admin: a hidden photo can be approved again', count('hidden') === 1 && count('approved') >= 1);
 
     // pause switch really stops guests
     await clickButton(admin, 'Pause uploads');

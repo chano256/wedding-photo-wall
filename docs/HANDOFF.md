@@ -1,4 +1,6 @@
-# Handoff: Phase 1 complete, start Phase 2
+# Handoff: Phases 1, 2 and 3a complete; next Phase 4 (display) then 3b, 5
+
+See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review):** one README (e2e docs merged in); **Hide-only**: Reject/Delete/Delete-all removed from API, UI, shared schema and tests (Hide works from pending and approved, Approve from pending and hidden; nothing is deleted, files stay in storage; the `rejected` status remains only for uploads that fail server verification). The e2e admin section was rewritten for this but **not re-run** (needs Docker). **Not done in Phase 0:** Docker/RustFS verification (the Docker daemon is not running in this environment) and real-phone tests: both need the owner's machine. **CI added (`.github/workflows/ci.yml`, never run yet: first push will show whether the `e2e` and `docker-build` jobs need tweaks).** Docker could not be started in the build environment (no Docker daemon), so Docker compose, RustFS, `storage:smoke` and the e2e test are still unverified. The display must work on several screens (Phase 4). Older paragraphs below that mention Reject/Delete describe the previous behaviour.
 
 ## Status
 **Phase 1 (foundation) is done.** The repo has: pnpm workspaces (`apps/server`, `apps/web`, `packages/shared`), Hono server with config validation, SQLite with a checksummed migration runner and the full initial schema, an S3 storage layer (presign, head, put, delete, ensure bucket + CORS), health endpoints, a static-serving SPA fallback, a Vue app shell with placeholder views, Docker Compose, and a Dockerfile.
@@ -43,7 +45,7 @@ Goal: scan a QR on a real phone (on the dev LAN), upload a photo, see the object
    - `lib/browser.ts` (browser only): photos are decoded with EXIF orientation applied, shrunk to 1600 px and re-encoded as JPEG (this also strips camera metadata such as GPS, and converts PNG/HEIC); videos are checked for type, size (30 MB) and duration (10 s, plus 0.5 s tolerance; if the browser cannot read the metadata the video is let through and the server decides); upload uses XMLHttpRequest for real progress.
    - Guest-facing messages are plain language for every failure; non-retryable failures show no "Try again".
    - `@wedding/shared` is split into `constants.ts` (no dependencies), `schemas.ts` (zod) and `api.ts` (types), with `sideEffects: false`, so the guest page does not bundle zod (page chunk 15 kB, 5.7 kB gzipped).
-5. **Tests: DONE.** Server API tests (94), client logic tests (45), shared (8), plus `tools/e2e`: a real-Chromium end-to-end test (23 checks; see `tools/e2e/README.md`). Re-run it against your real RustFS: it is the strongest check that browser uploads work with your storage's CORS behaviour.
+5. **Tests: DONE.** Server API tests (94), client logic tests (45), shared (8), plus `tools/e2e`: a real-Chromium end-to-end test (23 checks; see the e2e section of `README.md`). Re-run it against your real RustFS: it is the strongest check that browser uploads work with your storage's CORS behaviour.
 
 ### Developer commands added after the first manual test
 - `pnpm seed:tables --list --only "Table 1" --qr --base-url http://<lan-ip>:5173` prints a scannable QR (own renderer with the full 4-module quiet zone and explicit black-on-white colours; verified with a real decoder).

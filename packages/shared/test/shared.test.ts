@@ -48,7 +48,7 @@ describe('bulkModerationSchema', () => {
   it('accepts valid ids and actions', () => {
     expect(bulkModerationSchema.safeParse({ ids: [id], action: 'approve' }).success).toBe(true);
     expect(bulkModerationSchema.safeParse({ ids: [id], action: 'hide' }).success).toBe(true);
-    expect(bulkModerationSchema.safeParse({ ids: [id], action: 'reject' }).success).toBe(true);
+    expect(bulkModerationSchema.safeParse({ ids: [id], action: 'reject' }).success).toBe(false);
   });
   it('rejects empty lists, bad ids, unknown actions and oversized batches', () => {
     expect(bulkModerationSchema.safeParse({ ids: [], action: 'approve' }).success).toBe(false);

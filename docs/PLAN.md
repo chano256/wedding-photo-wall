@@ -5,6 +5,7 @@ Single source of truth for scope, decisions, architecture, build order and the d
 **Owner:** Allan
 **Wedding date:** TBD (about 4 months from late Nov 2026)
 **Expected guests:** ~100, plan for 200 max
+**Tables:** about 10, may grow to 15-20. No hard limit: tables are created on demand with `pnpm seed:tables --count N` (idempotent, existing QR codes never change).
 
 ---
 
@@ -40,7 +41,11 @@ Every table has a printed QR card. Guests scan it with their phone camera (no ap
 | Uploads | Direct from phone to storage via presigned PUT URLs; the server never proxies file bytes |
 | Live updates | Display polls the server every ~5 seconds (no WebSockets) |
 | Video | Max 10 seconds, max ~30 MB, transcoded to H.264 720p for the display |
-| Moderation | Mandatory approval before anything appears (photos can optionally be auto-approved via a setting) |
+| Moderation | Mandatory manual approval before anything appears. **No auto-approve.** |
+| Deletion | **No delete/reject in the app.** Admin can only Approve or Hide (reversible). Everything is kept until the owner reviews it all after the wedding and deletes by hand. R2 storage is not a concern at ~200 guests. |
+| Admin access | `/admin` protected by a long `ADMIN_PASSCODE` (12+ chars). The secret URL segment was dropped. |
+| Domain | Not chosen yet (candidates: allanwedsvaline, allanandvaline). Everything uses a configurable base URL, so it can be decided late. |
+| Screens | Laptop(s) running `/display` in Chrome kiosk. Possibly 2-3 screens supplied by the venue company; each screen is just another browser on `/display`. |
 | Packaging | Docker Compose |
 | Repo layout | pnpm workspaces: `apps/server`, `apps/web`, `packages/shared` |
 | Hosting (later) | Existing DigitalOcean server, Cloudflare in front |
@@ -58,7 +63,7 @@ Guest phone --(scan QR: /t/{tableCode})--> Vue upload page
                                    jobs table -> Worker (ffprobe, ffmpeg, thumbnails)
 
 Venue screen (Chrome kiosk) --> /display --poll--> GET /api/display/playlist
-Admin helper's phone        --> /admin/{secret}  --> approve / hide / featured / settings
+Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured / settings
 ```
 
 ## 5. Data model (SQLite)
@@ -75,7 +80,7 @@ Admin helper's phone        --> /admin/{secret}  --> approve / hide / featured /
 - `size_bytes`, `duration_ms`, `width`, `height`
 - `created_at`, `approved_at`
 
-**settings** (`key`, `value`): `uploads_paused`, `auto_approve_photos`, `featured_every_n` (default 4), `photo_seconds` (default 8)
+**settings** (`key`, `value`): `uploads_paused`, `featured_every_n` (default 4), `photo_seconds` (default 8)
 
 **jobs**: `id`, `media_id`, `type`, `state` (`queued` | `running` | `done` | `failed`), `attempts`, `error`, `updated_at`
 
@@ -86,9 +91,9 @@ Admin helper's phone        --> /admin/{secret}  --> approve / hide / featured /
 - `POST /api/uploads/init`: body `{ tableCode, kind, contentType, sizeBytes }`; checks pause switch and rate limits; returns `{ mediaId, uploadUrl }`
 - `POST /api/uploads/:id/complete`: verifies the object exists (HEAD), checks size, creates a processing job (videos) or marks `pending` (photos)
 
-### Admin (secret path plus passcode, signed cookie session)
+### Admin (passcode, signed cookie session)
 - `GET /api/admin/media?status=pending|approved|hidden`
-- `POST /api/admin/media/:id/approve` and `/hide`
+- `POST /api/admin/media/:id/approve` and `/hide` (and bulk). No reject/delete endpoint (see decisions).
 - `POST /api/admin/featured/init` and `/complete`: same flow as guest upload, `is_featured = true`, skips moderation
 - `POST /api/admin/media/:id/pin`: show next
 - `GET/PATCH /api/admin/settings`
@@ -122,7 +127,7 @@ Admin helper's phone        --> /admin/{secret}  --> approve / hide / featured /
 - **Do not rate-limit by IP alone**: guests share one router/carrier IP. Limit per device (cookie ID), for example 30 uploads per 10 minutes, with a generous per-IP ceiling.
 - Content-type allowlist; random object keys; private bucket; presigned GET URLs expire (hours, not days).
 - Global "pause uploads" switch.
-- Admin protected by a long secret URL plus passcode.
+- Admin protected by a long passcode with login lockout. Cloudflare in front protects against abuse and bots in production.
 - SQLite backed up every few minutes (`.backup`) to a local volume and, in production, to a `backups/` prefix in storage.
 - Structured logging, plus Sentry (free tier) in production.
 
@@ -190,12 +195,11 @@ Admin helper's phone        --> /admin/{secret}  --> approve / hide / featured /
 
 ## 14. Open items
 
-- [ ] Venue screen setup (projector or TV, and what drives it)
-- [ ] Wedding date and number of tables
-- [ ] Domain name
+- [ ] Venue screens: laptop(s); venue company may supply 2-3 screens (decide later)
+- [ ] Wedding date (not needed to build)
+- [ ] Domain name (flexible, decide later)
 - [ ] Who runs admin and who runs the screen on the day
 - [ ] Curate the featured photos and videos (aim for about 30-60 items)
-- [ ] Decide whether photos are auto-approved or all media is manually moderated
 
 ## 15. Risks
 

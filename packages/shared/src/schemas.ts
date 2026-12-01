@@ -50,8 +50,8 @@ export const adminLoginSchema = z.object({
   passcode: z.string().min(1).max(200),
 });
 
-/** approve: show it. hide: stop showing it (reversible). reject: delete the file for good. */
-export const moderationActionSchema = z.enum(['approve', 'hide', 'reject']);
+/** approve: show it. hide: stop showing it (reversible). Nothing is deleted from the admin. */
+export const moderationActionSchema = z.enum(['approve', 'hide']);
 export type ModerationAction = z.infer<typeof moderationActionSchema>;
 
 export const bulkModerationSchema = z.object({

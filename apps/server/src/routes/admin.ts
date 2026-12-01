@@ -17,7 +17,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AdminConfig } from '../admin/config';
-import { moderate, rejectMedia, resultingStatus } from '../admin/moderation';
+import { moderate, resultingStatus } from '../admin/moderation';
 import { createSessionToken, safeEqual, SESSION_COOKIE, verifySessionToken } from '../admin/session';
 import type { DB } from '../db';
 import { isHttps } from '../device';
@@ -232,18 +232,13 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
       if (!parsed.success) return invalid(c, parsed.error);
 
       const { ids, action } = parsed.data;
-      const outcome: BulkModerationResult =
-        action === 'reject'
-          ? await rejectMedia(db, storage, ids, (id, message) =>
-              logger.error({ mediaId: id, error: message }, 'could not delete files while rejecting'),
-            )
-          : moderate(db, ids, action, now());
+      const outcome: BulkModerationResult = moderate(db, ids, action, now());
       logger.info({ action, ...outcome }, 'bulk moderation');
       return c.json(outcome);
     },
   );
 
-  for (const action of ['approve', 'hide', 'reject'] as const satisfies readonly ModerationAction[]) {
+  for (const action of ['approve', 'hide'] as const satisfies readonly ModerationAction[]) {
     app.post(`/media/:id/${action}`, async (c) => {
       const id = c.req.param('id');
       const row = MEDIA_ID_PATTERN.test(id)
@@ -251,15 +246,7 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
         : undefined;
       if (!row) return fail(c, 404, 'not_found', 'We could not find that upload.');
 
-      const outcome =
-        action === 'reject'
-          ? await rejectMedia(db, storage, [id], (mediaId, message) =>
-              logger.error({ mediaId, error: message }, 'could not delete files while rejecting'),
-            )
-          : { ...moderate(db, [id], action, now()), failed: 0 };
-      if (outcome.failed > 0) {
-        return fail(c, 503, 'storage_unavailable', 'We could not delete that file right now. Please try again.');
-      }
+      const outcome = moderate(db, [id], action, now());
       if (outcome.changed === 0) {
         return fail(c, 409, 'invalid_transition', `That upload cannot be ${resultingStatus(action)} (it is ${row.status}).`, {
           status: row.status,

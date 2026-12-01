@@ -40,27 +40,57 @@ Each table gets a random code; its QR points to `/t/<code>`. Use `--base-url htt
    ADMIN_PASSCODE=correct-horse-battery-staple
    ```
 2. Open `http://localhost:5173/admin` and enter the passcode.
-3. **Pending** is the queue. **Approve** puts a photo on the big screen; **Reject** deletes it for good (the file is removed from storage). **Approve all** handles a burst.
-4. On the **Approved** tab, **Hide** takes a photo off the screen but keeps it. On the **Hidden** tab, **Delete** (or **Delete all**) frees the space.
+3. **Pending** is the queue. **Approve** puts a photo on the big screen; **Approve all** handles a burst. (Reject/Delete currently exist but are being replaced by Hide-only: nothing is deleted until after the wedding.)
+4. On the **Approved** tab, **Hide** takes a photo off the screen but keeps it; it can be approved again from the **Hidden** tab.
 5. **Pause uploads** stops guests from uploading until you resume.
 
 There is deliberately no auto-approve: every photo is checked by a person. Without a passcode the admin area does not exist (it never falls back to a default). Approved photos are not shown anywhere yet: the venue display is Phase 4.
 
 ## See what guests uploaded
-Until the admin page exists (Phase 3):
+The admin page lists everything, but from the terminal:
 ```bash
 pnpm media:list              # table of uploads with their status
 pnpm media:list --urls       # plus a link per file (open on this machine to view the photo)
 ```
-Uploads start as `pending`; nothing appears on the venue display until they are approved (Phase 3) and the display exists (Phase 4).
+Uploads start as `pending`; nothing appears on the venue display until an admin approves them and the display exists (Phase 4).
 
 ## Everything in Docker
 ```bash
 S3_PUBLIC_ENDPOINT=http://<your-lan-ip>:9000 docker compose up --build   # app on :3000
 ```
 
-## Browser end-to-end test
-`tools/e2e` drives the upload page in a real Chromium against real storage. See [tools/e2e/README.md](tools/e2e/README.md).
+## Browser end-to-end test (`tools/e2e`)
+Drives the guest upload page in a real Chromium: picks real files, uploads them through real signed URLs to your S3-compatible storage, then inspects the database and the stored objects.
+
+It also logs in to the admin screen and approves, hides, bulk-approves, and pauses uploads. Start the server with `ADMIN_PASSCODE` set (12+ characters) and give the same value to the test (without it the admin checks are skipped). The server should also set `S3_PUBLIC_PORT` (the test proves links follow the browser's address).
+
+It checks, among other things: oversized photos are shrunk to 1600px, EXIF rotation is applied, camera metadata is stripped, PNGs become JPEG, a 15-second video is refused in the browser, a fake video is refused by the server, uploads survive two dropped connections without creating duplicates, and the page reacts to paused uploads.
+
+### Requirements
+Chrome or Chromium, Python 3 with Pillow (`pip install pillow`), `ffmpeg`, and the repo built (`pnpm build`).
+
+### Run (against local RustFS)
+Use a throwaway database: the test creates uploads and toggles the pause setting.
+
+```bash
+docker compose up -d storage
+pnpm build
+export ADMIN_PASSCODE=e2e-passcode-long-1 S3_PUBLIC_PORT=9000
+export DATABASE_PATH=/tmp/e2e.db S3_AUTO_CREATE_BUCKET=true WEB_DIST_DIR=$PWD/apps/web/dist \
+       S3_ENDPOINT=http://localhost:9000 S3_BUCKET=wedding-media S3_ACCESS_KEY=rustfsadmin S3_SECRET_KEY=rustfsadmin
+(cd apps/server && node dist/seed-tables.js --count 2 && node dist/index.js) &   # note the code printed for "Table 1"
+
+cd tools/e2e
+npm install
+python3 make-assets.py
+ADMIN_PASSCODE=<passcode> \
+CHROME_PATH=/usr/bin/google-chrome S3_ACCESS_KEY=rustfsadmin S3_SECRET_KEY=rustfsadmin \
+  node e2e.mjs http://localhost:3000 http://localhost:9000 /tmp/e2e.db <table-code>
+```
+Screenshots land in `out/`. Exit code 0 means every check passed.
+
+## Continuous integration
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request: `check` (typecheck, tests, build), `docker-build` (the production image) and `e2e` (RustFS storage, `storage:smoke` and the Chromium test; screenshots are attached to the run). Not yet configured: a linter (none is set up in the project).
 
 ## Scripts
 | Command | What it does |

@@ -149,20 +149,6 @@ async function approveAll() {
   }
 }
 
-/** Permanently delete everything that was hidden, to free the space. */
-async function deleteAllHidden() {
-  const ids = items.value.map((i) => i.id);
-  if (ids.length === 0) return;
-  if (!window.confirm(`Permanently delete all ${ids.length} hidden items? This cannot be undone.`)) return;
-  try {
-    const result = await adminApi.bulk(ids, 'reject');
-    if (result.failed) error.value = `${result.failed} could not be deleted right now. Please try again.`;
-    await refresh();
-  } catch (e) {
-    handleFailure(e);
-  }
-}
-
 /* ------------------------------ settings ------------------------------ */
 const settingsBusy = ref(false);
 async function togglePause() {
@@ -279,24 +265,16 @@ const emptyText = computed(
         >
           Approve all ({{ items.length }})
         </button>
-        <button
-          v-if="tab === 'hidden' && items.length > 0"
-          type="button"
-          class="ml-auto min-h-11 rounded-lg border border-red-300 px-4 font-semibold text-red-700"
-          @click="deleteAllHidden"
-        >
-          Delete all ({{ items.length }})
-        </button>
       </div>
 
       <p v-if="tab === 'pending'" class="mt-3 text-sm text-muted">
-        Approve puts a photo on the big screen. Reject deletes it for good.
+        Approve puts a photo on the big screen. Hide keeps it off the screen but saved.
       </p>
       <p v-else-if="tab === 'approved'" class="mt-3 text-sm text-muted">
         Hide takes a photo off the screen but keeps it, in case you change your mind.
       </p>
       <p v-else-if="tab === 'hidden'" class="mt-3 text-sm text-muted">
-        Hidden photos are kept until you delete them. Delete frees the space for good.
+        Hidden photos stay saved (nothing is deleted). Approve brings one back.
       </p>
 
       <p v-if="error" class="mt-4 rounded-lg bg-white p-3 text-sm text-red-700" role="alert">{{ error }}</p>
@@ -311,7 +289,6 @@ const emptyText = computed(
           :now="now"
           @approve="act(item, 'approve')"
           @hide="act(item, 'hide')"
-          @reject="act(item, 'reject')"
         />
       </ul>
     </template>

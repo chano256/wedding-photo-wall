@@ -29,22 +29,22 @@ describe('admin api client', () => {
     await r.api.listMedia('approved');
     await r.api.listMedia('hidden', 20);
     await r.api.moderate('01M8MEP8T94NTG4GYJHTX78JCZ', 'hide');
-    await r.api.moderate('01M8MEP8T94NTG4GYJHTX78JCZ', 'reject');
+    await r.api.moderate('01M8MEP8T94NTG4GYJHTX78JCZ', 'approve');
     expect(r.calls.map((c) => c.url)).toEqual([
       '/api/admin/media?status=approved&limit=200',
       '/api/admin/media?status=hidden&limit=20',
       '/api/admin/media/01M8MEP8T94NTG4GYJHTX78JCZ/hide',
-      '/api/admin/media/01M8MEP8T94NTG4GYJHTX78JCZ/reject',
+      '/api/admin/media/01M8MEP8T94NTG4GYJHTX78JCZ/approve',
     ]);
     expect(r.calls[2]?.init?.method).toBe('POST');
   });
 
   it('sends bulk actions and settings changes as JSON', async () => {
     const r = recorder();
-    await r.api.bulk(['a', 'b'], 'reject');
+    await r.api.bulk(['a', 'b'], 'hide');
     await r.api.patchSettings({ uploadsPaused: true });
     expect(r.calls[0]?.url).toBe('/api/admin/media/bulk');
-    expect(r.body(0)).toEqual({ ids: ['a', 'b'], action: 'reject' });
+    expect(r.body(0)).toEqual({ ids: ['a', 'b'], action: 'hide' });
     expect(r.calls[1]?.init?.method).toBe('PATCH');
     expect(r.body(1)).toEqual({ uploadsPaused: true });
   });

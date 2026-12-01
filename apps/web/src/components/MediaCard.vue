@@ -4,7 +4,7 @@ import { formatBytes } from '../lib/media';
 import { timeAgo } from '../lib/format';
 
 defineProps<{ item: AdminMediaItem; busy: boolean; now: number }>();
-defineEmits<{ approve: []; hide: []; reject: [] }>();
+defineEmits<{ approve: []; hide: [] }>();
 </script>
 
 <template>
@@ -46,23 +46,13 @@ defineEmits<{ approve: []; hide: []; reject: [] }>();
           Approve
         </button>
         <button
-          v-if="item.status === 'approved'"
+          v-if="item.status === 'approved' || item.status === 'pending'"
           type="button"
           class="min-h-12 w-full rounded-lg border border-line px-3 font-medium disabled:opacity-50"
           :disabled="busy"
           @click="$emit('hide')"
         >
           Hide
-        </button>
-        <!-- Deleting is permanent: the file is removed from storage. -->
-        <button
-          v-if="item.status === 'pending' || item.status === 'hidden'"
-          type="button"
-          class="min-h-12 w-full rounded-lg border border-red-300 px-3 font-medium text-red-700 disabled:opacity-50"
-          :disabled="busy"
-          @click="$emit('reject')"
-        >
-          {{ item.status === 'pending' ? 'Reject' : 'Delete' }}
         </button>
       </div>
     </div>

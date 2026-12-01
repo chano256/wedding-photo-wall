@@ -407,99 +407,27 @@ describe('settings', () => {
 
 });
 
-describe('reject: permanent removal', () => {
-  /** An upload with real files in (fake) storage, as it would be after the browser's PUT. */
-  async function withFiles(t: ReturnType<typeof setup>, status: string, extraKeys: { web?: boolean; thumb?: boolean } = {}) {
-    const id = t.addMedia({ status });
-    await t.storage.putObject(`raw/${id}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
-    if (extraKeys.web) {
-      await t.storage.putObject(`web/${id}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
-      t.db.prepare('UPDATE media SET web_key = ? WHERE id = ?').run(`web/${id}.jpg`, id);
-    }
-    if (extraKeys.thumb) {
-      await t.storage.putObject(`thumb/${id}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
-      t.db.prepare('UPDATE media SET thumb_key = ? WHERE id = ?').run(`thumb/${id}.jpg`, id);
-    }
-    return id;
-  }
-
-  it('deletes the file from storage and marks the upload rejected', async () => {
+describe('nothing is deleted from the admin', () => {
+  it('has no reject action: the route is gone and bulk refuses it', async () => {
     const t = setup();
     const cookie = await t.login();
-    const id = await withFiles(t, 'pending');
-    const res = await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ id, status: 'rejected' });
-    expect(t.storage.objects.has(`raw/${id}.jpg`)).toBe(false);
-    expect(t.row(id).status).toBe('rejected');
-    expect(t.db.prepare('SELECT COUNT(*) AS n FROM media WHERE id = ?').get(id)).toEqual({ n: 1 }); // the record stays
-  });
-
-  it('removes every derived file too, and works from approved and hidden as well', async () => {
-    const t = setup();
-    const cookie = await t.login();
-    const approved = await withFiles(t, 'approved', { web: true, thumb: true });
-    const hidden = await withFiles(t, 'hidden', { web: true });
-    expect((await t.send('POST', `/api/admin/media/${approved}/reject`, { body: {}, cookie })).status).toBe(200);
-    expect((await t.send('POST', `/api/admin/media/${hidden}/reject`, { body: {}, cookie })).status).toBe(200);
-    expect(t.storage.objects.size).toBe(0);
-    expect([t.row(approved).status, t.row(hidden).status]).toEqual(['rejected', 'rejected']);
-  });
-
-  it('clears a pin, and rejected items leave every list', async () => {
-    const t = setup();
-    const cookie = await t.login();
-    const id = t.addMedia({ status: 'approved', pinned: 5 });
-    await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
-    expect(t.row(id).pinned_at).toBeNull();
-    const list = (await (await t.send('GET', '/api/admin/media?status=approved', { cookie })).json()) as AdminMediaList;
-    expect(list.items).toHaveLength(0);
-    expect(list.counts.rejected).toBe(1);
-  });
-
-  it('leaves unfinished uploads alone and cannot reject twice', async () => {
-    const t = setup();
-    const cookie = await t.login();
-    const uploading = await withFiles(t, 'uploading');
-    const processing = await withFiles(t, 'processing');
-    const done = await withFiles(t, 'pending');
-    await t.send('POST', `/api/admin/media/${done}/reject`, { body: {}, cookie });
-    for (const id of [uploading, processing, done]) {
-      const res = await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
-      expect(res.status).toBe(409);
-    }
-    expect(t.storage.objects.has(`raw/${uploading}.jpg`)).toBe(true);
-    expect(t.storage.objects.has(`raw/${processing}.jpg`)).toBe(true);
-    expect((await t.send('POST', `/api/admin/media/${'0'.repeat(26)}/reject`, { body: {}, cookie })).status).toBe(404);
-  });
-
-  it('keeps the upload as it was if its file cannot be deleted, so it can be retried', async () => {
-    const t = setup();
-    const cookie = await t.login();
-    const id = await withFiles(t, 'pending');
-    t.storage.failRemoveKeys.add(`raw/${id}.jpg`);
-    const res = await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie });
-    expect(res.status).toBe(503);
-    expect(((await res.json()) as { error: string }).error).toBe('storage_unavailable');
+    const id = t.addMedia({ status: 'pending' });
+    expect((await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie })).status).toBe(404);
+    const bulk = await t.send('POST', '/api/admin/media/bulk', { body: { ids: [id], action: 'reject' }, cookie });
+    expect(bulk.status).toBe(400);
     expect(t.row(id).status).toBe('pending');
-    expect(t.storage.objects.has(`raw/${id}.jpg`)).toBe(true);
-
-    t.storage.failRemoveKeys.clear();
-    expect((await t.send('POST', `/api/admin/media/${id}/reject`, { body: {}, cookie })).status).toBe(200);
   });
 
-  it('rejects in bulk, reporting what failed and what was skipped', async () => {
+  it('hide keeps the file, from pending as well as approved, and approve restores it', async () => {
     const t = setup();
     const cookie = await t.login();
-    const a = await withFiles(t, 'hidden');
-    const b = await withFiles(t, 'hidden');
-    const stuck = await withFiles(t, 'hidden');
-    const processing = await withFiles(t, 'processing');
-    t.storage.failRemoveKeys.add(`raw/${stuck}.jpg`);
-    const res = await t.send('POST', '/api/admin/media/bulk', { body: { ids: [a, b, stuck, processing, a], action: 'reject' }, cookie });
-    expect(await res.json()).toEqual({ changed: 2, skipped: 1, failed: 1 });
-    expect([t.row(a).status, t.row(b).status, t.row(stuck).status, t.row(processing).status]).toEqual(['rejected', 'rejected', 'hidden', 'processing']);
-    expect(t.storage.objects.has(`raw/${stuck}.jpg`)).toBe(true);
+    const id = t.addMedia({ status: 'pending' });
+    await t.storage.putObject(`raw/${id}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
+    expect((await t.send('POST', `/api/admin/media/${id}/hide`, { body: {}, cookie })).status).toBe(200);
+    expect(t.row(id).status).toBe('hidden');
+    expect(t.storage.objects.has(`raw/${id}.jpg`)).toBe(true);
+    expect((await t.send('POST', `/api/admin/media/${id}/approve`, { body: {}, cookie })).status).toBe(200);
+    expect(t.row(id).status).toBe('approved');
   });
 });
 
