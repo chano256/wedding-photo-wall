@@ -56,6 +56,7 @@ const error = ref('');
 const now = ref(Date.now());
 let inFlight = false;
 let timer: ReturnType<typeof setInterval> | undefined;
+let screensTimer: ReturnType<typeof setInterval> | undefined;
 
 const tabs = computed(() => {
   const list: { key: AdminListStatus; label: string }[] = [
@@ -77,6 +78,15 @@ function handleFailure(e: unknown) {
   error.value = e instanceof ApiError ? e.message : 'Something went wrong. Please try again.';
 }
 
+/** The screens panel refreshes faster than the lists, so Hide acts on what is really on screen. */
+async function refreshScreens() {
+  try {
+    screens.value = (await adminApi.displayScreens()).screens;
+  } catch {
+    /* the panel is a convenience; never let it break moderation */
+  }
+}
+
 async function refresh() {
   if (inFlight) return;
   inFlight = true;
@@ -87,11 +97,7 @@ async function refresh() {
     counts.value = result.counts;
     now.value = Date.now();
     error.value = '';
-    try {
-      screens.value = (await adminApi.displayScreens()).screens;
-    } catch {
-      /* the screens panel is a convenience; never let it break moderation */
-    }
+    await refreshScreens();
   } catch (e) {
     handleFailure(e);
   } finally {
@@ -104,10 +110,15 @@ function startPolling() {
   timer = setInterval(() => {
     if (document.visibilityState === 'visible') void refresh();
   }, 5000);
+  screensTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') void refreshScreens();
+  }, 2000);
 }
 function stopPolling() {
   clearInterval(timer);
   timer = undefined;
+  clearInterval(screensTimer);
+  screensTimer = undefined;
 }
 
 async function enter() {

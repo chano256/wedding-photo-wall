@@ -115,6 +115,18 @@ describe('GET /api/display/playlist', () => {
   });
 });
 
+describe('GET /api/display/now', () => {
+  it('records what a screen shows without building a playlist', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const id = t.add();
+    const res = await t.app.request(`/api/display/now?screen=3&current=${id}`);
+    expect(res.status).toBe(204);
+    const body = (await (await t.admin('GET', '/api/admin/display', cookie)).json()) as AdminDisplayState;
+    expect(body.screens).toMatchObject([{ screen: '3', current: { id } }]);
+  });
+});
+
 describe('admin view of the screens', () => {
   it('requires a login', async () => {
     const t = setup();

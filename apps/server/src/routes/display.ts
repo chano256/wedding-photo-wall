@@ -1,5 +1,5 @@
 import type { DisplayItem, DisplayPlaylist } from '@wedding/shared';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { DB } from '../db';
 import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
 import { MEDIA_ID_PATTERN } from '../ids';
@@ -41,11 +41,25 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
     c.header('Cache-Control', 'no-store');
   });
 
-  app.get('/playlist', async (c) => {
+  const readScreen = (c: Context) => {
     const screenParam = c.req.query('screen') ?? '1';
-    const screen = SCREEN_NAME_PATTERN.test(screenParam) ? screenParam : '1';
     const currentParam = c.req.query('current');
-    const current = currentParam && MEDIA_ID_PATTERN.test(currentParam) ? currentParam : null;
+    return {
+      screen: SCREEN_NAME_PATTERN.test(screenParam) ? screenParam : '1',
+      current: currentParam && MEDIA_ID_PATTERN.test(currentParam) ? currentParam : null,
+    };
+  };
+
+  // A screen tells the server the moment it switches photo, so the admin's "on screen now" panel
+  // is never more than a moment behind (cheap: no playlist, no signing).
+  app.get('/now', (c) => {
+    const { screen, current } = readScreen(c);
+    state.touch(screen, current, now());
+    return c.body(null, 204);
+  });
+
+  app.get('/playlist', async (c) => {
+    const { screen, current } = readScreen(c);
     const skip = state.touch(screen, current, now());
 
     const select = db.prepare(

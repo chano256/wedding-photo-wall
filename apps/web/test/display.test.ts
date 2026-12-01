@@ -82,6 +82,7 @@ describe('DisplayPlayer', () => {
     const shown: (string | null)[] = [];
     const online: boolean[] = [];
     const preloaded: string[][] = [];
+    const reported: string[] = [];
     const asked: { screen: string; current: string | null }[] = [];
     const player = new DisplayPlayer(
       '1',
@@ -93,6 +94,7 @@ describe('DisplayPlayer', () => {
         },
         onShow: (i) => shown.push(i?.id ?? null),
         onOnline: (o) => online.push(o),
+        report: (screen, id) => reported.push(`${screen}:${id}`),
         preload: (items) => preloaded.push(items.map((i) => i.id)),
       },
       offset,
@@ -102,6 +104,7 @@ describe('DisplayPlayer', () => {
       shown,
       online,
       preloaded,
+      reported,
       asked,
       set: (p: Partial<DisplayPlaylist>) => (playlist = { ...playlist, ...p }),
       fail: (f: boolean) => (failing = f),
@@ -213,6 +216,14 @@ describe('DisplayPlayer', () => {
     await t.player.poll();
     await vi.advanceTimersByTimeAsync(15_001);
     expect(t.shown).toEqual(['v1', 'g1']);
+    t.player.stop();
+  });
+
+  it('reports each photo to the server the moment it appears', async () => {
+    const t = setup({ items: [item('g1'), item('g2')], photoSeconds: 5 });
+    await t.player.poll();
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(t.reported).toEqual(['1:g1', '1:g2']);
     t.player.stop();
   });
 

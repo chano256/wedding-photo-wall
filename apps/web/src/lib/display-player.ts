@@ -16,6 +16,8 @@ export interface DisplayPlayerDeps {
   /** Show this item (null: nothing to show yet). */
   onShow(item: DisplayItem | null): void;
   onOnline(online: boolean): void;
+  /** Tell the server what is on screen right now (best effort; failures are ignored). */
+  report?(screen: string, current: string | null): void;
   /** Start downloading files that will play soon. */
   preload(items: DisplayItem[]): void;
 }
@@ -112,6 +114,7 @@ export class DisplayPlayer {
     this.state = picked.state;
     this.current = picked.item;
     this.deps.onShow(picked.item);
+    this.deps.report?.(this.screen, picked.item.id);
     this.preloadUpcoming();
 
     const limit = picked.item.kind === 'video' ? VIDEO_MAX_MS : playlist.photoSeconds * 1000;

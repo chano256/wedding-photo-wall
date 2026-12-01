@@ -24,6 +24,9 @@ const player = new DisplayPlayer(
         `/api/display/playlist?screen=${encodeURIComponent(name)}${current ? `&current=${current}` : ''}`,
       ),
     onShow: (next) => (item.value = next),
+    report: (name, id) => {
+      void fetch(`/api/display/now?screen=${encodeURIComponent(name)}${id ? `&current=${id}` : ''}`).catch(() => undefined);
+    },
     onOnline: (value) => (online.value = value),
     preload: (items) => {
       for (const i of items) {
