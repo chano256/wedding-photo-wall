@@ -1,3 +1,5 @@
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import {
   CreateBucketCommand,
   DeleteObjectCommand,
@@ -51,6 +53,8 @@ export interface Storage {
   head(key: string): Promise<ObjectInfo | null>;
   /** First `bytes` bytes of an object, used to verify what was really uploaded. */
   readStart(key: string, bytes: number): Promise<Uint8Array>;
+  /** Stream an object directly to a local file. */
+  downloadToFile(key: string, destPath: string): Promise<void>;
   putObject(key: string, body: Uint8Array | string, contentType: string): Promise<void>;
   remove(key: string): Promise<void>;
 }
@@ -187,6 +191,12 @@ export function createStorage(config: StorageConfig, options: { now?: () => numb
       }
       body.destroy?.();
       return new Uint8Array(Buffer.concat(chunks).subarray(0, bytes));
+    },
+
+    async downloadToFile(key, destPath) {
+      const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      if (!out.Body) throw new Error(`Empty response body for key ${key}`);
+      await pipeline(out.Body as NodeJS.ReadableStream | AsyncIterable<Uint8Array>, createWriteStream(destPath));
     },
 
     async putObject(key, body, contentType) {

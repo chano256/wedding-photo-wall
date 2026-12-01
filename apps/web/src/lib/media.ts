@@ -58,3 +58,8 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
+
+/** Preview image URL for moderation cards and screen status: prefers generated thumbnail, else photo URL. */
+export function mediaPreviewUrl(item: { kind: MediaKind; url: string; thumbUrl: string | null }): string | null {
+  return item.thumbUrl ?? (item.kind === 'photo' ? item.url : null);
+}

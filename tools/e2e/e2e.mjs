@@ -23,7 +23,7 @@ if (!fs.existsSync(A('big.jpg'))) {
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`); };
 const db = new Database(dbPath);
-const rows = () => db.prepare('SELECT id, kind, status, content_type, raw_key, size_bytes FROM media ORDER BY created_at, id').all();
+const rows = () => db.prepare('SELECT id, kind, status, content_type, raw_key, web_key, thumb_key, width, height, duration_ms, size_bytes FROM media ORDER BY created_at, id').all();
 
 function jpegInfo(buf) {
   if (buf[0] !== 0xff || buf[1] !== 0xd8) return null;
@@ -101,7 +101,23 @@ try {
   const photos = r.filter((x) => x.kind === 'photo');
   check('3 photos are pending, all stored as image/jpeg', photos.length === 3 && photos.every((p) => p.status === 'pending' && p.content_type === 'image/jpeg'));
   const vids = r.filter((x) => x.kind === 'video');
-  check('good video is processing with a queued job; fake video is rejected', vids.some((v) => v.status === 'processing') && vids.some((v) => v.status === 'rejected') && db.prepare("SELECT COUNT(*) n FROM jobs WHERE state='queued'").get().n === 1);
+  const goodVidInitial = vids.find((v) => v.status !== 'rejected');
+  check('good video was accepted for processing; fake video is rejected', vids.length === 2 && Boolean(goodVidInitial) && vids.some((v) => v.status === 'rejected'));
+
+  // wait for the background worker to finish transcoding short.mp4
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const active = db.prepare("SELECT COUNT(*) n FROM jobs WHERE state IN ('queued', 'running')").get().n;
+    if (active === 0) break;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  const vid = db.prepare('SELECT id, status, raw_key, web_key, thumb_key, width, height, duration_ms FROM media WHERE id = ?').get(goodVidInitial.id);
+  const vidJob = db.prepare('SELECT state FROM jobs WHERE media_id = ?').get(goodVidInitial.id);
+  check(
+    'video worker transcoded short.mp4 to pending with web_key, thumb_key, dimensions and duration',
+    vid.status === 'pending' && vidJob?.state === 'done' && Boolean(vid.web_key) && Boolean(vid.thumb_key) && vid.width > 0 && vid.height > 0 && vid.duration_ms > 0,
+    `${vid.status} job=${vidJob?.state} ${vid.width}x${vid.height} ${vid.duration_ms}ms`,
+  );
 
   // inspect what actually landed in storage
   const infos = [];
@@ -112,9 +128,10 @@ try {
   check('EXIF-rotated photo came out portrait (orientation applied)', infos.some((i) => i && i.h === 1600 && i.w < 1600));
   check('camera metadata (EXIF) was stripped from all photos', infos.every((i) => i && !i.hasExif));
   check('uploads are far smaller than the originals', photos.every((p) => p.size_bytes < 600_000), photos.map((p) => p.size_bytes).join(','));
-  const vid = vids.find((v) => v.status === 'processing');
   const vbytes = await getObject(vid.raw_key);
-  check('video stored byte-for-byte (not re-encoded)', vbytes.length === fs.statSync(A('short.mp4')).size && vbytes.subarray(4, 8).toString() === 'ftyp');
+  const webBytes = vid.web_key ? await getObject(vid.web_key) : null;
+  const thumbInfo = vid.thumb_key ? jpegInfo(await getObject(vid.thumb_key)) : null;
+  check('video stored byte-for-byte, with transcoded MP4 and JPEG poster in storage', vbytes.length === fs.statSync(A('short.mp4')).size && vbytes.subarray(4, 8).toString() === 'ftyp' && Boolean(webBytes && webBytes.subarray(4, 8).toString() === 'ftyp') && Boolean(thumbInfo && thumbInfo.w > 0 && thumbInfo.h > 0));
 
   /* D. network failure mid-upload then recovery ---------------------------- */
   await page.close();
@@ -237,7 +254,10 @@ try {
     await clickButton(admin, 'Approve all');
     await waitText(admin, 'Pending (0)');
     check('admin: Approve all clears the queue', count('pending') === 0);
-    check('admin: videos still being processed are never approved', db.prepare("SELECT COUNT(*) n FROM media WHERE kind='video' AND status='approved'").get().n === 0);
+    check(
+      'admin: unprocessed videos are never approved',
+      db.prepare("SELECT COUNT(*) n FROM media m LEFT JOIN jobs j ON j.media_id = m.id WHERE m.kind='video' AND m.status='approved' AND (m.web_key IS NULL OR j.state != 'done')").get().n === 0,
+    );
 
     // the approved tab lists them, with working thumbnails
     await clickButton(admin, 'Approved');
@@ -261,25 +281,39 @@ try {
     await waitText(admin, 'Hidden (1)');
     check('admin: a hidden photo can be approved again', count('hidden') === 1 && count('approved') >= 1);
 
-    // venue display: approved photos play, the admin can skip and hide what is on screen
-    const approvedIds = () => [...idsWith('approved')];
-    const approvedPhotos = db.prepare("SELECT COUNT(*) n FROM media WHERE status='approved' AND kind='photo'").get().n;
+    // venue display: approved photos & transcoded videos play, the admin can skip and hide what is on screen
+    const approvedCount = count('approved');
     const screen1 = await browser.newPage();
     await screen1.setViewport({ width: 1280, height: 720 });
     screen1.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
     await screen1.goto(`${base}/display`, { waitUntil: 'domcontentloaded' });
-    const shownSrc = (pg) => pg.$eval('main img', (i) => i.src).catch(() => null);
-    await screen1.waitForFunction(() => { const i = document.querySelector('main img'); return i && i.complete && i.naturalWidth > 0; }, { timeout: 20000 });
+    const shownSrc = (pg) => pg.$eval('main img, main video', (el) => el.currentSrc || el.src).catch(() => null);
+    const waitShownReady = (pg, prevSrc = null) =>
+      pg.waitForFunction(
+        (prev) => {
+          const img = document.querySelector('main img');
+          if (img && img.complete && img.naturalWidth > 0) return !prev || img.src !== prev;
+          const vid = document.querySelector('main video');
+          if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
+            const src = vid.currentSrc || vid.src;
+            return !prev || src !== prev;
+          }
+          return false;
+        },
+        { timeout: 20000 },
+        prevSrc,
+      );
+    await waitShownReady(screen1);
     const first = await shownSrc(screen1);
-    check('display: an approved photo is on screen and loaded', !!first && approvedPhotos > 0, `${approvedPhotos} approved photos`);
+    check('display: an approved item is on screen and loaded', !!first && approvedCount > 0, `${approvedCount} approved items`);
     await screen1.screenshot({ path: OUT + 'shot-display.png' });
 
-    if (approvedPhotos >= 3) {
+    if (approvedCount >= 3) {
       const screen2 = await browser.newPage();
       await screen2.setViewport({ width: 1280, height: 720 });
       await screen2.goto(`${base}/display?screen=2`, { waitUntil: 'domcontentloaded' });
-      await screen2.waitForFunction(() => { const i = document.querySelector('main img'); return i && i.complete && i.naturalWidth > 0; }, { timeout: 20000 });
-      check('display: a second screen starts on a different photo', (await shownSrc(screen2)) !== first);
+      await waitShownReady(screen2);
+      check('display: a second screen starts on a different item', (await shownSrc(screen2)) !== first);
 
       // the admin panel lists both screens (they report every few seconds)
       await clickButton(admin, 'Approved');
@@ -290,17 +324,22 @@ try {
       // Next skips the first screen only
       const before1 = await shownSrc(screen1);
       await admin.evaluate(() => [...document.querySelectorAll('[data-screen="1"] button')].find((b) => b.innerText.trim() === 'Next').click());
-      await screen1.waitForFunction((src) => { const i = document.querySelector('main img'); return i && i.src !== src; }, { timeout: 20000 }, before1);
+      await waitShownReady(screen1, before1);
       check('display: admin Next moves that screen on', (await shownSrc(screen1)) !== before1);
 
-      // Hide the photo on screen 1: it goes hidden and the screen leaves it
+      // Hide the item on screen 1: it goes hidden and the screen leaves it
       await new Promise((r) => setTimeout(r, 5500)); // let the server learn what screen 1 shows now
       const onScreen = await shownSrc(screen1);
       const hiddenNow = new Set(idsWith('hidden'));
       await admin.evaluate(() => [...document.querySelectorAll('[data-screen="1"] button')].find((b) => b.innerText.trim() === 'Hide').click());
-      await screen1.waitForFunction((src) => { const i = document.querySelector('main img'); return i && i.src !== src; }, { timeout: 20000 }, onScreen);
+      await waitShownReady(screen1, onScreen);
       const newlyHidden2 = [...idsWith('hidden')].filter((id) => !hiddenNow.has(id));
-      check('display: Hide on the panel hides that photo and the screen drops it', newlyHidden2.length === 1 && onScreen.includes(db.prepare('SELECT raw_key FROM media WHERE id = ?').get(newlyHidden2[0]).raw_key.split('/').pop()), `hidden ${newlyHidden2.length}`);
+      const hiddenRow = newlyHidden2.length === 1 ? db.prepare('SELECT raw_key, web_key FROM media WHERE id = ?').get(newlyHidden2[0]) : null;
+      check(
+        'display: Hide on the panel hides that item and the screen drops it',
+        newlyHidden2.length === 1 && Boolean(hiddenRow) && onScreen.includes((hiddenRow.web_key ?? hiddenRow.raw_key).split('/').pop()),
+        `hidden ${newlyHidden2.length}`,
+      );
       await screen2.close();
     }
     await screen1.close();

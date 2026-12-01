@@ -24,7 +24,7 @@ export type MediaStatus = (typeof MEDIA_STATUSES)[number];
 
 export const LIMITS = {
   maxVideoSeconds: 10,
-  maxVideoBytes: 30 * 1024 * 1024,
+  maxVideoBytes: 50 * 1024 * 1024,
   /** Server-side ceiling for a photo after client-side resize (client targets far less). */
   maxPhotoBytes: 12 * 1024 * 1024,
   /** Client resizes photos so the longest edge is at most this many pixels. */

@@ -52,10 +52,13 @@ export interface AdminMediaItem {
   /** null for featured media, which belongs to no table. */
   tableLabel: string | null;
   sizeBytes: number | null;
+  durationMs: number | null;
   createdAt: number;
   approvedAt: number | null;
-  /** Temporary link to the original file. */
+  /** Temporary link to the display-ready file (or original if not transcoded). */
   url: string;
+  /** Temporary link to the JPEG thumbnail/poster frame when available. */
+  thumbUrl: string | null;
 }
 
 /** GET /api/admin/media */
@@ -97,6 +100,8 @@ export interface DisplayItem {
   id: string;
   kind: MediaKind;
   url: string;
+  /** Temporary link to the JPEG poster frame when available. */
+  posterUrl?: string | null;
   caption: string | null;
   /** Our own (featured) media rather than a guest upload. */
   featured: boolean;

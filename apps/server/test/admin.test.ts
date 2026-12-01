@@ -238,10 +238,44 @@ describe('GET /api/admin/media', () => {
     const featured = t.addMedia({ status: 'approved', featured: 1 });
     const body = (await (await t.send('GET', '/api/admin/media?status=approved', { cookie })).json()) as AdminMediaList;
     const byId = Object.fromEntries(body.items.map((i) => [i.id, i]));
-    expect(byId[guest]).toMatchObject({ kind: 'photo', status: 'approved', isFeatured: false, tableLabel: 'Table 1', sizeBytes: 1234 });
+    expect(byId[guest]).toMatchObject({
+      kind: 'photo',
+      status: 'approved',
+      isFeatured: false,
+      tableLabel: 'Table 1',
+      sizeBytes: 1234,
+      durationMs: null,
+      thumbUrl: null,
+    });
     expect(byId[featured]).toMatchObject({ isFeatured: true, tableLabel: null });
     expect(byId[guest]!.url).toContain(`raw/${guest}.jpg`);
     expect(byId[guest]!.url).toContain('X-Amz-Signature');
+  });
+
+  it('prefers web_key and returns thumbUrl and durationMs for processed videos in list and display', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const vid = t.addMedia({ status: 'approved', kind: 'video' });
+    t.db
+      .prepare('UPDATE media SET web_key = ?, thumb_key = ?, duration_ms = ? WHERE id = ?')
+      .run(`web/${vid}.mp4`, `thumb/${vid}.jpg`, 6400, vid);
+
+    const list = (await (await t.send('GET', '/api/admin/media?status=approved', { cookie })).json()) as AdminMediaList;
+    const item = list.items.find((i) => i.id === vid)!;
+    expect(item.durationMs).toBe(6400);
+    expect(item.url).toContain(`web/${vid}.mp4`);
+    expect(item.thumbUrl).toContain(`thumb/${vid}.jpg`);
+
+    await t.app.request(`/api/display/now?screen=1&current=${vid}`);
+    const displayBody = (await (await t.send('GET', '/api/admin/display', { cookie })).json()) as {
+      screens: { current: { id: string; url: string; thumbUrl: string | null; durationMs: number | null } | null }[];
+    };
+    expect(displayBody.screens[0]?.current).toMatchObject({
+      id: vid,
+      durationMs: 6400,
+    });
+    expect(displayBody.screens[0]?.current?.url).toContain(`web/${vid}.mp4`);
+    expect(displayBody.screens[0]?.current?.thumbUrl).toContain(`thumb/${vid}.jpg`);
   });
 
   it('filters by status and rejects statuses it does not list', async () => {

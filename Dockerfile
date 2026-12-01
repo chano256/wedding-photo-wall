@@ -22,7 +22,7 @@ RUN pnpm --filter @wedding/server --prod deploy --legacy /out/server
 
 # ---- runtime ------------------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runtime
-# ffmpeg is used by the video worker (Phase 5); tini gives clean signal handling as PID 1.
+# ffmpeg/ffprobe are used by the video worker; tini gives clean signal handling as PID 1.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg tini \
  && rm -rf /var/lib/apt/lists/*

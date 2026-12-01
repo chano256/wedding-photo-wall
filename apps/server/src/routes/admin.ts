@@ -73,9 +73,12 @@ interface MediaRow {
   caption: string | null;
   label: string | null;
   size_bytes: number | null;
+  duration_ms: number | null;
   created_at: number;
   approved_at: number | null;
   raw_key: string;
+  web_key: string | null;
+  thumb_key: string | null;
 }
 
 async function readJson(c: Context): Promise<{ ok: true; value: unknown } | { ok: false }> {
@@ -197,9 +200,11 @@ export function adminRoutes({
     caption: r.caption,
     tableLabel: r.label,
     sizeBytes: r.size_bytes,
+    durationMs: r.duration_ms,
     createdAt: r.created_at,
     approvedAt: r.approved_at,
-    url: await storage.presignGet(r.raw_key, undefined, publicEndpoint),
+    url: await storage.presignGet(r.web_key ?? r.raw_key, undefined, publicEndpoint),
+    thumbUrl: r.thumb_key ? await storage.presignGet(r.thumb_key, undefined, publicEndpoint) : null,
   });
 
   /* ------------------------------ moderation ------------------------------ */
@@ -219,7 +224,7 @@ export function adminRoutes({
     }
     const rows = db
       .prepare(
-        `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
+        `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.duration_ms, m.created_at, m.approved_at, m.raw_key, m.web_key, m.thumb_key
            FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id
           WHERE m.status = @status ${after}
           ORDER BY m.created_at DESC, m.id DESC LIMIT @limit`,
@@ -374,7 +379,7 @@ export function adminRoutes({
         const row = s.current
           ? (db
               .prepare(
-                `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
+                `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.duration_ms, m.created_at, m.approved_at, m.raw_key, m.web_key, m.thumb_key
                    FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id WHERE m.id = ?`,
               )
               .get(s.current) as MediaRow | undefined)

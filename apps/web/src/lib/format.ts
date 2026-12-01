@@ -8,3 +8,8 @@ export function timeAgo(timestamp: number, now: number = Date.now()): string {
   if (hours < 24) return `${hours} h ago`;
   return `${Math.round(hours / 24)} d ago`;
 }
+
+/** "1s", "8s", "10s" */
+export function formatDuration(durationMs: number): string {
+  return `${Math.max(1, Math.round(durationMs / 1000))}s`;
+}

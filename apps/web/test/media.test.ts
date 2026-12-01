@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { classifyFile, fitWithin, formatBytes, maxVideoSecondsClient, videoContentType } from '../src/lib/media';
+import {
+  classifyFile,
+  fitWithin,
+  formatBytes,
+  maxVideoSecondsClient,
+  mediaPreviewUrl,
+  videoContentType,
+} from '../src/lib/media';
 
 describe('classifyFile', () => {
   it('uses the MIME type first', () => {
@@ -55,5 +62,15 @@ describe('misc', () => {
   it('allows a little slack on video length', () => {
     expect(maxVideoSecondsClient()).toBeGreaterThan(10);
     expect(maxVideoSecondsClient()).toBeLessThan(11);
+  });
+  it('chooses thumbnail URLs for photos and videos', () => {
+    expect(mediaPreviewUrl({ kind: 'photo', url: 'https://s/raw.jpg', thumbUrl: 'https://s/thumb.jpg' })).toBe(
+      'https://s/thumb.jpg',
+    );
+    expect(mediaPreviewUrl({ kind: 'photo', url: 'https://s/raw.jpg', thumbUrl: null })).toBe('https://s/raw.jpg');
+    expect(mediaPreviewUrl({ kind: 'video', url: 'https://s/web.mp4', thumbUrl: 'https://s/thumb.jpg' })).toBe(
+      'https://s/thumb.jpg',
+    );
+    expect(mediaPreviewUrl({ kind: 'video', url: 'https://s/raw.mp4', thumbUrl: null })).toBeNull();
   });
 });

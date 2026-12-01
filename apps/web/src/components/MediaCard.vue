@@ -1,26 +1,35 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { AdminMediaItem } from '@wedding/shared';
-import { formatBytes } from '../lib/media';
-import { timeAgo } from '../lib/format';
+import { formatDuration, timeAgo } from '../lib/format';
+import { formatBytes, mediaPreviewUrl } from '../lib/media';
 
-defineProps<{ item: AdminMediaItem; busy: boolean; now: number }>();
+const props = defineProps<{ item: AdminMediaItem; busy: boolean; now: number }>();
 defineEmits<{ approve: []; hide: []; pin: [] }>();
+
+const previewUrl = computed(() => mediaPreviewUrl(props.item));
 </script>
 
 <template>
   <li class="flex flex-col overflow-hidden rounded-xl border border-line bg-white">
     <div class="relative aspect-square bg-paper">
       <img
-        v-if="item.kind === 'photo'"
-        :src="item.url"
+        v-if="previewUrl"
+        :src="previewUrl"
         alt=""
         loading="lazy"
         class="h-full w-full object-cover"
       />
       <div v-else class="flex h-full w-full flex-col items-center justify-center gap-1 text-muted">
         <span class="text-lg font-medium">Video</span>
-        <span class="text-xs">preview comes later</span>
+        <span class="text-xs">{{ item.status === 'processing' ? 'Processing…' : 'No preview' }}</span>
       </div>
+      <span
+        v-if="item.kind === 'video' && previewUrl"
+        class="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-0.5 text-xs font-medium text-white"
+      >
+        Video<template v-if="item.durationMs"> · {{ formatDuration(item.durationMs) }}</template>
+      </span>
       <span v-if="item.isFeatured" class="absolute left-2 top-2 rounded bg-accent px-2 py-0.5 text-xs font-medium text-white">
         Featured
       </span>

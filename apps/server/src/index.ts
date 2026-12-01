@@ -8,6 +8,7 @@ import { createLogger } from './logger';
 import { parsePublicPort } from './public-endpoint';
 import { createStorage } from './storage';
 import { errorMessage, retry } from './util';
+import { createVideoWorker } from './worker';
 
 async function main() {
   const config = loadConfig();
@@ -52,14 +53,22 @@ async function main() {
     logger.info({ port: info.port, host: config.HOST, version: config.APP_VERSION }, 'server listening');
   });
 
+  const worker = createVideoWorker({ db, storage, logger });
+  worker.start();
+
   let shuttingDown = false;
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'shutting down');
+    const workerStopped = worker.stop().catch((err) => {
+      logger.error({ error: errorMessage(err) }, 'video worker failed to stop cleanly');
+    });
     server.close(() => {
-      db.close();
-      process.exit(0);
+      void workerStopped.finally(() => {
+        db.close();
+        process.exit(0);
+      });
     });
     // Do not hang forever on open keep-alive connections.
     setTimeout(() => process.exit(0), 5000).unref();

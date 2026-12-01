@@ -15,6 +15,7 @@ import { useFeaturedUploader } from '../composables/useFeaturedUploader';
 import { adminApi } from '../lib/admin-api';
 import { ApiError } from '../lib/errors';
 import { validateLoopSettings, type LoopSettingsDraft } from '../lib/loop-settings';
+import { mediaPreviewUrl } from '../lib/media';
 import type { UploadItem } from '../lib/uploader';
 
 type Phase = 'checking' | 'disabled' | 'login' | 'ready';
@@ -68,7 +69,7 @@ const tabs = computed(() => {
     { key: 'approved', label: 'Approved' },
     { key: 'hidden', label: 'Hidden' },
   ];
-  // Videos wait here until they have been processed (a later phase); only show the tab if there are any.
+  // Videos wait here until the worker finishes transcoding; only show the tab if there are any.
   if (counts.value.processing > 0 || tab.value === 'processing') list.push({ key: 'processing', label: 'Processing' });
   return list;
 });
@@ -548,8 +549,8 @@ const emptyText = computed(
         <ul class="mt-2 flex flex-col gap-3">
           <li v-for="s in screens" :key="s.screen" class="flex items-center gap-3" :data-screen="s.screen">
             <img
-              v-if="s.current && s.current.kind === 'photo'"
-              :src="s.current.url"
+              v-if="s.current && mediaPreviewUrl(s.current)"
+              :src="mediaPreviewUrl(s.current)!"
               alt=""
               class="h-16 w-16 shrink-0 rounded-lg object-cover"
             />

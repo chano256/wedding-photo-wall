@@ -91,12 +91,18 @@ describe('GET /api/display/playlist', () => {
     expect(body.items[0]!.url).toContain(`raw/${b}.jpg`);
   });
 
-  it('prefers the display-ready file when there is one', async () => {
+  it('prefers the display-ready file when there is one and includes posterUrl when thumb_key is set', async () => {
     const t = setup();
     const id = t.add({ kind: 'video', webKey: 'web/x.mp4' });
+    t.db.prepare('UPDATE media SET thumb_key = ? WHERE id = ?').run('thumb/x.jpg', id);
+    const photo = t.add({ kind: 'photo' });
     const { body } = await t.playlist();
-    expect(body.items[0]).toMatchObject({ id, kind: 'video' });
-    expect(body.items[0]!.url).toContain('web/x.mp4');
+    const videoItem = body.items.find((i) => i.id === id)!;
+    const photoItem = body.items.find((i) => i.id === photo)!;
+    expect(videoItem).toMatchObject({ id, kind: 'video' });
+    expect(videoItem.url).toContain('web/x.mp4');
+    expect(videoItem.posterUrl).toContain('thumb/x.jpg');
+    expect(photoItem.posterUrl).toBeNull();
   });
 
   it('a hidden item leaves the playlist at once', async () => {

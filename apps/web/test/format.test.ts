@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { timeAgo } from '../src/lib/format';
+import { formatDuration, timeAgo } from '../src/lib/format';
 
 describe('timeAgo', () => {
   const now = 1_800_000_000_000;
@@ -17,5 +17,14 @@ describe('timeAgo', () => {
   });
   it('never goes negative when clocks disagree slightly', () => {
     expect(timeAgo(now + 5000, now)).toBe('just now');
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats durations in whole seconds with a 1s floor', () => {
+    expect(formatDuration(400)).toBe('1s');
+    expect(formatDuration(1000)).toBe('1s');
+    expect(formatDuration(6490)).toBe('6s');
+    expect(formatDuration(9800)).toBe('10s');
   });
 });

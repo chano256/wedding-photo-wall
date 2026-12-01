@@ -28,6 +28,7 @@ interface Row {
   pinned_at: number | null;
   raw_key: string;
   web_key: string | null;
+  thumb_key: string | null;
 }
 
 /**
@@ -74,13 +75,13 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
 
     const pinned = db
       .prepare(
-        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key FROM media
+        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key, thumb_key FROM media
           WHERE status = 'approved' AND pinned_at IS NOT NULL ORDER BY pinned_at ASC, id ASC LIMIT ?`,
       )
       .all(MAX_FEATURED_ITEMS) as Row[];
     const guest = db
       .prepare(
-        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key FROM media
+        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key, thumb_key FROM media
           WHERE status = 'approved' AND is_featured = 0 AND pinned_at IS NULL
           ORDER BY approved_at DESC, id DESC LIMIT ?`,
       )
@@ -88,7 +89,7 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
     // Featured media keeps a stable order (oldest first) so the loop is predictable.
     const featured = db
       .prepare(
-        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key FROM media
+        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key, thumb_key FROM media
           WHERE status = 'approved' AND is_featured = 1 AND pinned_at IS NULL ORDER BY created_at ASC, id ASC LIMIT ?`,
       )
       .all(MAX_FEATURED_ITEMS) as Row[];
@@ -99,6 +100,7 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
         id: r.id,
         kind: r.kind,
         url: await storage.presignGet(r.web_key ?? r.raw_key, undefined, publicEndpoint),
+        posterUrl: r.thumb_key ? await storage.presignGet(r.thumb_key, undefined, publicEndpoint) : null,
         caption: r.caption,
         featured: r.is_featured === 1,
         pinned: r.pinned_at !== null,

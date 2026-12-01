@@ -22,8 +22,11 @@ describe('uploadInitSchema', () => {
   });
 
   it('enforces size caps per kind', () => {
+    expect(LIMITS.maxVideoBytes).toBe(50 * 1024 * 1024);
+    expect(LIMITS.maxVideoSeconds).toBe(10);
     expect(uploadInitSchema.safeParse({ ...base, sizeBytes: LIMITS.maxPhotoBytes + 1 }).success).toBe(false);
     const v = { ...base, kind: 'video', contentType: 'video/mp4' } as const;
+    expect(uploadInitSchema.safeParse({ ...v, sizeBytes: 40 * 1024 * 1024 }).success).toBe(true);
     expect(uploadInitSchema.safeParse({ ...v, sizeBytes: LIMITS.maxVideoBytes + 1 }).success).toBe(false);
   });
 
@@ -77,6 +80,16 @@ describe('featuredInitSchema', () => {
   it('enforces content types, size caps and caption length', () => {
     expect(featuredInitSchema.safeParse({ ...base, contentType: 'image/heic' }).success).toBe(false);
     expect(featuredInitSchema.safeParse({ ...base, sizeBytes: LIMITS.maxPhotoBytes + 1 }).success).toBe(false);
+    expect(
+      featuredInitSchema.safeParse({ kind: 'video', contentType: 'video/mp4', sizeBytes: 40 * 1024 * 1024 }).success,
+    ).toBe(true);
+    expect(
+      featuredInitSchema.safeParse({
+        kind: 'video',
+        contentType: 'video/mp4',
+        sizeBytes: LIMITS.maxVideoBytes + 1,
+      }).success,
+    ).toBe(false);
     expect(
       featuredInitSchema.safeParse({ ...base, caption: 'x'.repeat(LIMITS.maxCaptionLength + 1) }).success,
     ).toBe(false);

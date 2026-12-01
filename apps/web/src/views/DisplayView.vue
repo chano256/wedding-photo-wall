@@ -16,6 +16,15 @@ const item = ref<DisplayItem | null>(null);
 const online = ref(true);
 const video = ref<HTMLVideoElement | null>(null);
 
+const MAX_PRELOADED_URLS = 200;
+const preloadedUrls = new Set<string>();
+function markPreloaded(url: string): boolean {
+  if (preloadedUrls.has(url)) return false;
+  if (preloadedUrls.size >= MAX_PRELOADED_URLS) preloadedUrls.clear();
+  preloadedUrls.add(url);
+  return true;
+}
+
 const player = new DisplayPlayer(
   screen,
   {
@@ -30,6 +39,8 @@ const player = new DisplayPlayer(
     onOnline: (value) => (online.value = value),
     preload: (items) => {
       for (const i of items) {
+        if (i.posterUrl && markPreloaded(i.posterUrl)) new Image().src = i.posterUrl;
+        if (!markPreloaded(i.url)) continue;
         if (i.kind === 'photo') new Image().src = i.url; // fills the browser cache
         else void fetch(i.url).catch(() => undefined);
       }
@@ -65,8 +76,14 @@ onBeforeUnmount(() => {
 });
 
 /** Some browsers refuse autoplay even when muted; if so, skip the video rather than freeze. */
-function startVideo() {
-  void video.value?.play().catch(() => player.itemFailed());
+function startVideo(event: Event) {
+  const el = (event.currentTarget as HTMLVideoElement | null) ?? video.value;
+  if (!el) return;
+  el.muted = true;
+  void el.play().catch((err: unknown) => {
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    player.itemFailed();
+  });
 }
 </script>
 
@@ -86,7 +103,9 @@ function startVideo() {
         :key="item.id"
         ref="video"
         :src="item.url"
+        :poster="item.posterUrl ?? undefined"
         class="h-full w-full object-contain"
+        autoplay
         muted
         playsinline
         preload="auto"

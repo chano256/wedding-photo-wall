@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import type { Storage } from '../src/storage';
 
 /** In-memory Storage for tests: lets a test play the part of the browser's PUT and of S3's metadata. */
@@ -6,6 +7,8 @@ export class MemoryStorage implements Storage {
   objects = new Map<string, { body: Uint8Array; contentType: string }>();
   failHead = false;
   failRead = false;
+  failDownload = false;
+  failPut = false;
   /** Keys whose deletion should fail, to simulate storage trouble. */
   failRemoveKeys = new Set<string>();
   removed: string[] = [];
@@ -31,8 +34,22 @@ export class MemoryStorage implements Storage {
     if (!object) throw new Error('NoSuchKey');
     return object.body.slice(0, bytes);
   }
+  async downloadToFile(key: string, destPath: string) {
+    if (this.failDownload) throw new Error('storage down');
+    const object = this.objects.get(key);
+    if (!object) {
+      const err = new Error('NoSuchKey');
+      err.name = 'NoSuchKey';
+      throw err;
+    }
+    await fs.writeFile(destPath, object.body);
+  }
   async putObject(key: string, body: Uint8Array | string, contentType: string) {
-    this.objects.set(key, { body: typeof body === 'string' ? new TextEncoder().encode(body) : body, contentType });
+    if (this.failPut) throw new Error('storage down');
+    this.objects.set(key, {
+      body: typeof body === 'string' ? new TextEncoder().encode(body) : Uint8Array.from(body),
+      contentType,
+    });
   }
   async remove(key: string) {
     if (this.failRemoveKeys.has(key)) throw new Error('storage down');
