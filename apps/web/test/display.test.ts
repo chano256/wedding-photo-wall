@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisplayPlayer, POLL_MS } from '../src/lib/display-player';
 import { initialSchedulerState, pickNext } from '../src/lib/display-scheduler';
 
-const item = (id: string, featured = false, kind: 'photo' | 'video' = 'photo'): DisplayItem => ({
+const item = (id: string, featured = false, kind: 'photo' | 'video' = 'photo', pinned = false): DisplayItem => ({
   id,
   kind,
   url: `https://s/${id}`,
   caption: null,
   featured,
+  pinned,
 });
 
 /** Run the scheduler `count` times and return the ids it picked. */
@@ -69,6 +70,24 @@ describe('pickNext', () => {
     const state = initialSchedulerState();
     pickNext([item('g1')], state, 4);
     expect(state.seen.size).toBe(0);
+  });
+
+  it('plays a pinned item next once without breaking rotation, even if already seen', () => {
+    const base = [item('g1'), item('g2'), item('f1', true)];
+    let state = pickNext(base, initialSchedulerState(), 4)!.state; // played g1
+    // Now g1 (already seen) and f1 are pinned in the playlist.
+    const withPins = [item('g1', false, 'photo', true), item('g2'), item('f1', true, 'photo', true)];
+    const first = pickNext(withPins, state, 4)!;
+    expect(first.item.id).toBe('g1');
+    const second = pickNext(withPins, first.state, 4)!;
+    expect(second.item.id).toBe('f1');
+    // Once pinned items have each played once, normal rotation resumes with g2.
+    const third = pickNext(withPins, second.state, 4)!;
+    expect(third.item.id).toBe('g2');
+    // Server clears pin, then admin pins g1 again later: it plays next again.
+    const cleared = pickNext(base, third.state, 4)!;
+    const repinned = pickNext([item('g1', false, 'photo', true), item('g2'), item('f1', true)], cleared.state, 4)!;
+    expect(repinned.item.id).toBe('g1');
   });
 });
 
@@ -242,5 +261,27 @@ describe('DisplayPlayer', () => {
     expect([a.shown[0], b.shown[0]]).toEqual(['g1', 'g2']);
     a.player.stop();
     b.player.stop();
+  });
+
+  it('plays a newly pinned item next after the current item finishes, then resumes normal rotation', async () => {
+    const t = setup({ items: [item('g1'), item('g2'), item('g3')], photoSeconds: 5 });
+    await t.player.poll();
+    expect(t.shown).toEqual(['g1']);
+
+    // Admin pins g3; next poll picks it up without cutting g1 short, and preloads g3.
+    t.set({ items: [item('g3', false, 'photo', true), item('g1'), item('g2')] });
+    await t.player.poll();
+    expect(t.shown).toEqual(['g1']);
+    expect(t.preloaded.at(-1)).toEqual(['g3', 'g2']);
+
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(t.shown).toEqual(['g1', 'g3']);
+
+    // Server cleared pin after g3 started showing; next item continues to g2.
+    t.set({ items: [item('g1'), item('g2'), item('g3')] });
+    await t.player.poll();
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(t.shown).toEqual(['g1', 'g3', 'g2']);
+    t.player.stop();
   });
 });

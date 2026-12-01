@@ -25,6 +25,7 @@ interface Row {
   kind: 'photo' | 'video';
   caption: string | null;
   is_featured: number;
+  pinned_at: number | null;
   raw_key: string;
   web_key: string | null;
 }
@@ -50,40 +51,57 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
     };
   };
 
+  // Once a screen is showing an item, clear its pin so it jumps to the front only once.
+  const clearPinIfShown = (current: string | null) => {
+    if (current) {
+      db.prepare('UPDATE media SET pinned_at = NULL WHERE id = ? AND pinned_at IS NOT NULL').run(current);
+    }
+  };
+
   // A screen tells the server the moment it switches photo, so the admin's "on screen now" panel
   // is never more than a moment behind (cheap: no playlist, no signing).
   app.get('/now', (c) => {
     const { screen, current } = readScreen(c);
     state.touch(screen, current, now());
+    clearPinIfShown(current);
     return c.body(null, 204);
   });
 
   app.get('/playlist', async (c) => {
     const { screen, current } = readScreen(c);
     const skip = state.touch(screen, current, now());
+    clearPinIfShown(current);
 
-    const select = db.prepare(
-      `SELECT id, kind, caption, is_featured, raw_key, web_key FROM media
-        WHERE status = 'approved' AND is_featured = @featured
-        ORDER BY approved_at DESC, id DESC LIMIT @limit`,
-    );
-    const guest = select.all({ featured: 0, limit: MAX_GUEST_ITEMS }) as Row[];
+    const pinned = db
+      .prepare(
+        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key FROM media
+          WHERE status = 'approved' AND pinned_at IS NOT NULL ORDER BY pinned_at ASC, id ASC LIMIT ?`,
+      )
+      .all(MAX_FEATURED_ITEMS) as Row[];
+    const guest = db
+      .prepare(
+        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key FROM media
+          WHERE status = 'approved' AND is_featured = 0 AND pinned_at IS NULL
+          ORDER BY approved_at DESC, id DESC LIMIT ?`,
+      )
+      .all(MAX_GUEST_ITEMS) as Row[];
     // Featured media keeps a stable order (oldest first) so the loop is predictable.
     const featured = db
       .prepare(
-        `SELECT id, kind, caption, is_featured, raw_key, web_key FROM media
-          WHERE status = 'approved' AND is_featured = 1 ORDER BY created_at ASC, id ASC LIMIT ?`,
+        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key FROM media
+          WHERE status = 'approved' AND is_featured = 1 AND pinned_at IS NULL ORDER BY created_at ASC, id ASC LIMIT ?`,
       )
       .all(MAX_FEATURED_ITEMS) as Row[];
 
     const publicEndpoint = publicStoragePort ? publicEndpointFromRequest(c, publicStoragePort) : undefined;
     const items: DisplayItem[] = await Promise.all(
-      [...guest, ...featured].map(async (r) => ({
+      [...pinned, ...guest, ...featured].map(async (r) => ({
         id: r.id,
         kind: r.kind,
         url: await storage.presignGet(r.web_key ?? r.raw_key, undefined, publicEndpoint),
         caption: r.caption,
         featured: r.is_featured === 1,
+        pinned: r.pinned_at !== null,
       })),
     );
 

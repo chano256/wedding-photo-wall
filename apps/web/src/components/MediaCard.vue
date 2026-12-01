@@ -4,7 +4,7 @@ import { formatBytes } from '../lib/media';
 import { timeAgo } from '../lib/format';
 
 defineProps<{ item: AdminMediaItem; busy: boolean; now: number }>();
-defineEmits<{ approve: []; hide: [] }>();
+defineEmits<{ approve: []; hide: []; pin: [] }>();
 </script>
 
 <template>
@@ -24,11 +24,15 @@ defineEmits<{ approve: []; hide: [] }>();
       <span v-if="item.isFeatured" class="absolute left-2 top-2 rounded bg-accent px-2 py-0.5 text-xs font-medium text-white">
         Featured
       </span>
+      <span v-if="item.pinned" class="absolute right-2 top-2 rounded bg-ink px-2 py-0.5 text-xs font-medium text-white">
+        Up next
+      </span>
     </div>
 
     <div class="flex flex-1 flex-col gap-3 p-3">
       <div>
         <p class="font-medium">{{ item.tableLabel ?? 'Ours' }}</p>
+        <p v-if="item.caption" class="truncate text-sm" :title="item.caption">{{ item.caption }}</p>
         <p class="text-sm text-muted">
           {{ timeAgo(item.createdAt, now) }}<template v-if="item.sizeBytes"> · {{ formatBytes(item.sizeBytes) }}</template>
         </p>
@@ -44,6 +48,15 @@ defineEmits<{ approve: []; hide: [] }>();
           @click="$emit('approve')"
         >
           Approve
+        </button>
+        <button
+          v-if="item.status === 'approved'"
+          type="button"
+          class="min-h-12 w-full rounded-lg border border-line px-3 font-medium disabled:opacity-50"
+          :disabled="busy || item.pinned"
+          @click="$emit('pin')"
+        >
+          {{ item.pinned ? 'Showing next' : 'Show next' }}
         </button>
         <button
           v-if="item.status === 'approved' || item.status === 'pending'"

@@ -5,9 +5,13 @@ import type {
   AdminSession,
   AppSettings,
   BulkModerationResult,
+  FeaturedInit,
   ModerationAction,
   ModerationResult,
+  PinResult,
   SettingsPatch,
+  UploadCompleteResponse,
+  UploadInitResponse,
 } from '@wedding/shared';
 import { createRequest, jsonPost, type Fetch } from './http';
 
@@ -17,7 +21,10 @@ export interface AdminApi {
   logout(): Promise<void>;
   listMedia(status: AdminListStatus, limit?: number): Promise<AdminMediaList>;
   moderate(id: string, action: ModerationAction): Promise<ModerationResult>;
+  pinMedia(id: string): Promise<PinResult>;
   bulk(ids: string[], action: ModerationAction): Promise<BulkModerationResult>;
+  initFeatured(body: FeaturedInit): Promise<UploadInitResponse>;
+  completeFeatured(id: string): Promise<UploadCompleteResponse>;
   displayScreens(): Promise<AdminDisplayState>;
   nextOnScreen(screen: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
@@ -38,7 +45,11 @@ export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): 
     },
     listMedia: (status, limit = 200) => request<AdminMediaList>(`${base}/media?status=${status}&limit=${limit}`),
     moderate: (id, action) => request<ModerationResult>(`${base}/media/${encodeURIComponent(id)}/${action}`, jsonPost()),
+    pinMedia: (id) => request<PinResult>(`${base}/media/${encodeURIComponent(id)}/pin`, jsonPost()),
     bulk: (ids, action) => request<BulkModerationResult>(`${base}/media/bulk`, jsonPost({ ids, action })),
+    initFeatured: (body) => request<UploadInitResponse>(`${base}/featured/init`, jsonPost(body)),
+    completeFeatured: (id) =>
+      request<UploadCompleteResponse>(`${base}/featured/${encodeURIComponent(id)}/complete`, jsonPost()),
     displayScreens: () => request<AdminDisplayState>(`${base}/display`),
     nextOnScreen: async (screen) => {
       await request(`${base}/display/${encodeURIComponent(screen)}/next`, jsonPost());

@@ -50,11 +50,26 @@ describe('admin api client', () => {
   it('sends bulk actions and settings changes as JSON', async () => {
     const r = recorder();
     await r.api.bulk(['a', 'b'], 'hide');
-    await r.api.patchSettings({ uploadsPaused: true });
+    await r.api.patchSettings({ uploadsPaused: true, featuredEveryN: 6, photoSeconds: 10 });
     expect(r.calls[0]?.url).toBe('/api/admin/media/bulk');
     expect(r.body(0)).toEqual({ ids: ['a', 'b'], action: 'hide' });
     expect(r.calls[1]?.init?.method).toBe('PATCH');
-    expect(r.body(1)).toEqual({ uploadsPaused: true });
+    expect(r.body(1)).toEqual({ uploadsPaused: true, featuredEveryN: 6, photoSeconds: 10 });
+  });
+
+  it('supports featured uploads and pinning an item', async () => {
+    const r = recorder();
+    await r.api.initFeatured({ kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500, caption: 'Toast' });
+    await r.api.completeFeatured('01M8MEP8T94NTG4GYJHTX78JCZ');
+    await r.api.pinMedia('01M8MEP8T94NTG4GYJHTX78JCZ');
+    expect(r.calls.map((c) => c.url)).toEqual([
+      '/api/admin/featured/init',
+      '/api/admin/featured/01M8MEP8T94NTG4GYJHTX78JCZ/complete',
+      '/api/admin/media/01M8MEP8T94NTG4GYJHTX78JCZ/pin',
+    ]);
+    expect(r.body(0)).toEqual({ kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500, caption: 'Toast' });
+    expect(r.calls[1]?.init?.method).toBe('POST');
+    expect(r.calls[2]?.init?.method).toBe('POST');
   });
 
   it('turns failures into ApiError with the server message, so the UI can react to 401', async () => {

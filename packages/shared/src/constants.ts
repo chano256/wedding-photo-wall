@@ -29,6 +29,11 @@ export const LIMITS = {
   maxPhotoBytes: 12 * 1024 * 1024,
   /** Client resizes photos so the longest edge is at most this many pixels. */
   photoMaxEdgePx: 1600,
+  maxCaptionLength: 200,
+  featuredEveryNMin: 1,
+  featuredEveryNMax: 20,
+  photoSecondsMin: 3,
+  photoSecondsMax: 60,
 } as const;
 
 /**

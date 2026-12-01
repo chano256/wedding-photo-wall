@@ -1,16 +1,16 @@
-import { LIMITS, uploadInitSchema, type MediaKind, type UploadRejectionReason } from '@wedding/shared';
+import { uploadInitSchema } from '@wedding/shared';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { DB } from '../db';
 import { commitDevice, readDeviceId, resolveDevice } from '../device';
+import { fail } from '../http';
 import { MEDIA_ID_PATTERN, newDeviceId, newMediaId } from '../ids';
 import { publicEndpointFromRequest } from '../public-endpoint';
 import type { Logger } from '../logger';
 import { SlidingWindowLimiter } from '../rate-limit';
 import { readSettings } from '../settings';
-import { SNIFF_BYTES, sniffMediaKind } from '../sniff';
 import type { Storage } from '../storage';
-import { errorMessage } from '../util';
+import { completeUploadedMedia, rawObjectKey, type CompletableMediaRow } from '../upload-complete';
 
 export interface RateLimit {
   max: number;
@@ -45,35 +45,6 @@ export interface UploadDeps extends Partial<UploadOptions> {
   db: DB;
   storage: Storage;
   logger: Logger;
-}
-
-const REJECTION_MESSAGES: Record<UploadRejectionReason, string> = {
-  empty: 'That file was empty. Please try another one.',
-  too_large: 'That file is too large. Please try a smaller one.',
-  wrong_type: 'That file type is not supported. Please choose a photo or a short video.',
-};
-
-const EXTENSIONS: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'video/mp4': 'mp4',
-  'video/quicktime': 'mov',
-  'video/webm': 'webm',
-};
-
-type ErrorStatus = 400 | 404 | 409 | 413 | 422 | 429 | 503;
-
-function fail(c: Context, status: ErrorStatus, error: string, message: string, extra: Record<string, unknown> = {}) {
-  return c.json({ error, message, ...extra }, status);
-}
-
-interface MediaRow {
-  id: string;
-  kind: MediaKind;
-  status: string;
-  content_type: string;
-  raw_key: string;
 }
 
 export function uploadRoutes(deps: UploadDeps) {
@@ -153,7 +124,7 @@ export function uploadRoutes(deps: UploadDeps) {
       if (!global.ok) return tooManyRequests(c, global.retryAfterMs);
 
       const id = makeMediaId();
-      const rawKey = `raw/${id}.${EXTENSIONS[input.contentType]}`;
+      const rawKey = rawObjectKey(id, input.contentType);
       // Presigning is a local computation (no network), so do it before touching the database.
       const url = await storage.presignPut(
         rawKey,
@@ -205,7 +176,7 @@ export function uploadRoutes(deps: UploadDeps) {
         ? (db.prepare('SELECT id, kind, status, content_type, raw_key FROM media WHERE id = ? AND device_id = ?').get(
             id,
             deviceId,
-          ) as MediaRow | undefined)
+          ) as CompletableMediaRow | undefined)
         : undefined;
     if (!row) {
       // The reason matters when debugging: no cookie points at a cookie problem, a cookie with an
@@ -217,83 +188,7 @@ export function uploadRoutes(deps: UploadDeps) {
       return fail(c, 404, 'not_found', 'We could not find that upload.');
     }
 
-    if (row.status === 'rejected') {
-      return fail(c, 422, 'upload_rejected', 'That file was not accepted.');
-    }
-    if (row.status !== 'uploading') {
-      return c.json({ mediaId: row.id, status: row.status }); // already completed: idempotent
-    }
-
-    const unavailable = (error: unknown) => {
-      logger.error({ mediaId: id, error: errorMessage(error) }, 'storage unavailable during upload completion');
-      return fail(c, 503, 'storage_unavailable', 'We could not check your upload yet. Please try again.');
-    };
-
-    let info;
-    try {
-      info = await storage.head(row.raw_key);
-    } catch (error) {
-      return unavailable(error);
-    }
-    if (!info) {
-      return fail(c, 409, 'upload_incomplete', 'The file has not finished uploading yet.');
-    }
-
-    const reject = async (reason: UploadRejectionReason) => {
-      try {
-        await storage.remove(row.raw_key);
-      } catch (error) {
-        logger.warn({ mediaId: id, error: errorMessage(error) }, 'could not delete rejected object');
-      }
-      db.prepare("UPDATE media SET status = 'rejected' WHERE id = ? AND status = 'uploading'").run(id);
-      logger.warn({ mediaId: id, reason, sizeBytes: info.size }, 'upload rejected');
-      return fail(c, 422, 'upload_rejected', REJECTION_MESSAGES[reason], { reason });
-    };
-
-    const maxBytes = row.kind === 'photo' ? LIMITS.maxPhotoBytes : LIMITS.maxVideoBytes;
-    if (info.size === 0) return reject('empty');
-    if (info.size > maxBytes) return reject('too_large'); // enforced on the ACTUAL size, not the declared one
-
-    // Some S3 servers do not enforce the signed Content-Type, so check what was actually stored.
-    const storedType = info.contentType?.split(';')[0]?.trim().toLowerCase();
-    if (storedType && storedType !== row.content_type) return reject('wrong_type');
-
-    let start: Uint8Array;
-    try {
-      start = await storage.readStart(row.raw_key, SNIFF_BYTES);
-    } catch (error) {
-      return unavailable(error);
-    }
-    if (sniffMediaKind(start) !== row.kind) return reject('wrong_type');
-
-    // Nothing is ever approved automatically: photos wait for a person. Videos must be
-    // processed first (Phase 5), so they wait in "processing" with a queued job.
-    const nextStatus = row.kind === 'video' ? 'processing' : 'pending';
-    const t = now();
-
-    const accepted = db.transaction(() => {
-      const result = db
-        .prepare("UPDATE media SET status = ?, size_bytes = ? WHERE id = ? AND status = 'uploading'")
-        .run(nextStatus, info.size, id);
-      if (result.changes !== 1) return false;
-      if (row.kind === 'video') {
-        db.prepare("INSERT INTO jobs (media_id, type, created_at, updated_at) VALUES (?, 'process_video', ?, ?)").run(
-          id,
-          t,
-          t,
-        );
-      }
-      return true;
-    })();
-
-    if (!accepted) {
-      // A concurrent completion won the race; report the state it left behind.
-      const current = db.prepare('SELECT status FROM media WHERE id = ?').get(id) as { status: string };
-      return c.json({ mediaId: id, status: current.status });
-    }
-
-    logger.info({ mediaId: id, status: nextStatus, sizeBytes: info.size }, 'upload completed');
-    return c.json({ mediaId: id, status: nextStatus });
+    return completeUploadedMedia(c, { db, storage, logger, row, skipModeration: false, now: now() });
   });
 
   return app;

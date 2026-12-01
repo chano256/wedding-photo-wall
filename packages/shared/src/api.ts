@@ -47,6 +47,7 @@ export interface AdminMediaItem {
   kind: MediaKind;
   status: MediaStatus;
   isFeatured: boolean;
+  pinned: boolean;
   caption: string | null;
   /** null for featured media, which belongs to no table. */
   tableLabel: string | null;
@@ -68,6 +69,12 @@ export interface AdminMediaList {
 export interface ModerationResult {
   id: string;
   status: MediaStatus;
+}
+
+/** POST /api/admin/media/:id/pin */
+export interface PinResult {
+  id: string;
+  pinnedAt: number;
 }
 
 /** POST /api/admin/media/bulk */
@@ -93,6 +100,8 @@ export interface DisplayItem {
   caption: string | null;
   /** Our own (featured) media rather than a guest upload. */
   featured: boolean;
+  /** Pinned by an admin to show next (once). */
+  pinned?: boolean;
 }
 
 /**

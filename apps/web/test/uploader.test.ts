@@ -1,4 +1,4 @@
-import type { UploadInit } from '@wedding/shared';
+import type { FeaturedInit, UploadInit } from '@wedding/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, PutError, UploadError } from '../src/lib/errors';
 import { Uploader, type PreparedFile, type UploaderDeps, type UploadItem } from '../src/lib/uploader';
@@ -378,5 +378,33 @@ describe('retry / remove / lifecycle', () => {
     const first = t.uploader.items;
     first[0]!.status = 'queued';
     expect(t.uploader.items[0]?.status).toBe('done');
+  });
+
+  it('supports custom buildInit with captions and onComplete callback (featured uploads)', async () => {
+    const initUpload = vi.fn(async (_body: FeaturedInit) => ({
+      mediaId: 'F1',
+      upload: { url: 'https://storage/put/F1', method: 'PUT' as const, headers: { 'Content-Type': 'image/jpeg' } },
+    }));
+    const completeUpload = vi.fn(async (mediaId: string) => ({ mediaId, status: 'approved' as const }));
+    const onComplete = vi.fn();
+    const uploader = new Uploader<FeaturedInit>({
+      buildInit: ({ kind, contentType, sizeBytes, caption }) => ({ kind, contentType, sizeBytes, caption: caption ?? null }),
+      api: { initUpload, completeUpload },
+      prepare: vi.fn(async () => prepared()),
+      put: vi.fn(async () => undefined),
+      sleep: vi.fn(async () => undefined),
+      onComplete,
+    });
+    uploader.add([file('hero.jpg')], { caption: '  Cutting the cake  ' });
+    for (let i = 0; i < 200 && uploader.busy; i++) await new Promise((r) => setTimeout(r, 0));
+
+    expect(initUpload).toHaveBeenCalledWith({
+      kind: 'photo',
+      contentType: 'image/jpeg',
+      sizeBytes: 1234,
+      caption: 'Cutting the cake',
+    });
+    expect(onComplete).toHaveBeenCalledWith({ mediaId: 'F1', status: 'approved' });
+    expect(uploader.items[0]?.resultStatus).toBe('approved');
   });
 });

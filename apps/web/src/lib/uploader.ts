@@ -37,10 +37,18 @@ export interface PreparedFile {
   previewUrl?: string;
 }
 
-export interface UploaderDeps {
-  tableCode: string;
+export interface UploadInitInput {
+  kind: MediaKind;
+  contentType: string;
+  sizeBytes: number;
+  caption?: string;
+}
+
+export interface UploaderDeps<TInit = UploadInit> {
+  tableCode?: string;
+  buildInit?: (input: UploadInitInput) => TInit;
   api: {
-    initUpload(body: UploadInit): Promise<UploadInitResponse>;
+    initUpload(body: TInit): Promise<UploadInitResponse>;
     completeUpload(mediaId: string): Promise<UploadCompleteResponse>;
   };
   /** Resize / validate a file. Throws UploadError with a guest-friendly message. */
@@ -54,6 +62,7 @@ export interface UploaderDeps {
   /** Attempts for transient failures (network, 5xx). Default 5. */
   maxAttempts?: number;
   releasePreview?: (url: string) => void;
+  onComplete?: (result: UploadCompleteResponse) => void;
 }
 
 const NETWORK_MESSAGE = 'The upload did not go through. Please check your connection and try again.';
@@ -69,6 +78,7 @@ const isTransient = (error: ApiError) => error.status === 0 || error.status >= 5
 interface Entry {
   item: UploadItem;
   file: File;
+  caption?: string;
   prepared?: PreparedFile;
   /** Set once the file is safely in storage; a retry then only needs to call "complete". */
   mediaId?: string;
@@ -78,7 +88,7 @@ interface Entry {
  * Upload queue: prepares files, uploads them straight to storage and tells the server when each
  * is done. Pure logic with injected dependencies (no DOM), so every retry path is unit-tested.
  */
-export class Uploader {
+export class Uploader<TInit = UploadInit> {
   private entries: Entry[] = [];
   private listeners = new Set<(items: UploadItem[]) => void>();
   private nextId = 1;
@@ -87,7 +97,7 @@ export class Uploader {
   private readonly maxAttempts: number;
   private readonly random: () => number;
 
-  constructor(private readonly deps: UploaderDeps) {
+  constructor(private readonly deps: UploaderDeps<TInit>) {
     this.concurrency = deps.concurrency ?? 2;
     this.maxAttempts = deps.maxAttempts ?? 5;
     this.random = deps.random ?? Math.random;
@@ -108,10 +118,12 @@ export class Uploader {
     return () => this.listeners.delete(listener);
   }
 
-  add(files: File[]): void {
+  add(files: File[], options?: { caption?: string }): void {
+    const caption = options?.caption?.trim() || undefined;
     for (const file of files) {
       this.entries.push({
         file,
+        caption,
         item: { id: this.nextId++, name: file.name, kind: null, status: 'queued', progress: 0 },
       });
     }
@@ -163,12 +175,13 @@ export class Uploader {
       if (!entry.mediaId) {
         entry.prepared ??= await this.deps.prepare(file);
         this.patch(item, { kind: entry.prepared.kind, previewUrl: entry.prepared.previewUrl });
-        entry.mediaId = await this.send(item, entry.prepared);
+        entry.mediaId = await this.send(item, entry.prepared, entry.caption);
       }
       this.patch(item, { status: 'finishing', progress: 1 });
       const result = await this.complete(entry.mediaId);
       entry.prepared = undefined; // free the resized photo
       this.patch(item, { status: 'done', resultStatus: result.status });
+      this.deps.onComplete?.(result);
     } catch (error) {
       // The server forgot this upload (e.g. the device cookie was cleared): start over on retry.
       if (error instanceof UploadError && error.code === 'lost') entry.mediaId = undefined;
@@ -177,11 +190,11 @@ export class Uploader {
   }
 
   /** init + PUT. Returns the media id once the file is in storage. */
-  private async send(item: UploadItem, prepared: PreparedFile): Promise<string> {
+  private async send(item: UploadItem, prepared: PreparedFile, caption?: string): Promise<string> {
     let restarts = 0;
     for (;;) {
       this.patch(item, { status: 'uploading', progress: 0 });
-      const init = await this.init(prepared);
+      const init = await this.init(prepared, caption);
       try {
         await this.putFile(item, init, prepared.blob);
         return init.mediaId;
@@ -196,17 +209,25 @@ export class Uploader {
     }
   }
 
-  private async init(prepared: PreparedFile): Promise<UploadInitResponse> {
+  private async init(prepared: PreparedFile, caption?: string): Promise<UploadInitResponse> {
     let attempt = 0;
     let rateLimited = 0;
-    for (;;) {
-      try {
-        return await this.deps.api.initUpload({
-          tableCode: this.deps.tableCode,
+    const body = this.deps.buildInit
+      ? this.deps.buildInit({
           kind: prepared.kind,
           contentType: prepared.contentType,
           sizeBytes: prepared.blob.size,
-        });
+          caption,
+        })
+      : ({
+          tableCode: this.deps.tableCode!,
+          kind: prepared.kind,
+          contentType: prepared.contentType,
+          sizeBytes: prepared.blob.size,
+        } as unknown as TInit);
+    for (;;) {
+      try {
+        return await this.deps.api.initUpload(body);
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
         if (error.status === 429) {

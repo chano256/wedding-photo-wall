@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
+  LIMITS,
   MEDIA_STATUSES,
   type AdminDisplayScreen,
   type AdminListStatus,
@@ -10,8 +11,11 @@ import {
   type ModerationAction,
 } from '@wedding/shared';
 import MediaCard from '../components/MediaCard.vue';
+import { useFeaturedUploader } from '../composables/useFeaturedUploader';
 import { adminApi } from '../lib/admin-api';
 import { ApiError } from '../lib/errors';
+import { validateLoopSettings, type LoopSettingsDraft } from '../lib/loop-settings';
+import type { UploadItem } from '../lib/uploader';
 
 type Phase = 'checking' | 'disabled' | 'login' | 'ready';
 const phase = ref<Phase>('checking');
@@ -125,6 +129,7 @@ async function enter() {
   phase.value = 'ready';
   try {
     settings.value = await adminApi.getSettings();
+    syncLoopDraft(settings.value);
   } catch (e) {
     handleFailure(e);
   }
@@ -148,6 +153,21 @@ async function act(item: AdminMediaItem, action: ModerationAction) {
   } catch (e) {
     handleFailure(e);
     await refresh(); // the item may have changed elsewhere (another helper); show the truth
+  } finally {
+    const next = new Set(busy.value);
+    next.delete(item.id);
+    busy.value = next;
+  }
+}
+
+async function pin(item: AdminMediaItem) {
+  busy.value = new Set(busy.value).add(item.id);
+  try {
+    await adminApi.pinMedia(item.id);
+    await refresh();
+  } catch (e) {
+    handleFailure(e);
+    await refresh();
   } finally {
     const next = new Set(busy.value);
     next.delete(item.id);
@@ -190,6 +210,25 @@ async function approveAll() {
 
 /* ------------------------------ settings ------------------------------ */
 const settingsBusy = ref(false);
+const loopDraft = ref<LoopSettingsDraft>({ photoSeconds: 8, featuredEveryN: 4 });
+const loopError = ref('');
+const loopErrorField = ref<keyof LoopSettingsDraft | null>(null);
+const loopStatus = ref('');
+const photoSecondsInput = ref<HTMLInputElement | null>(null);
+const featuredEveryNInput = ref<HTMLInputElement | null>(null);
+
+function syncLoopDraft(next: AppSettings) {
+  loopDraft.value = { photoSeconds: next.photoSeconds, featuredEveryN: next.featuredEveryN };
+}
+
+function clearLoopFieldError(field: keyof LoopSettingsDraft) {
+  if (loopErrorField.value === field) {
+    loopErrorField.value = null;
+    loopError.value = '';
+  }
+  loopStatus.value = '';
+}
+
 async function togglePause() {
   if (!settings.value || settingsBusy.value) return;
   settingsBusy.value = true;
@@ -199,6 +238,81 @@ async function togglePause() {
     handleFailure(e);
   } finally {
     settingsBusy.value = false;
+  }
+}
+
+async function saveLoopSettings() {
+  if (!settings.value || settingsBusy.value) return;
+  loopError.value = '';
+  loopErrorField.value = null;
+  loopStatus.value = '';
+
+  const check = validateLoopSettings(loopDraft.value, settings.value);
+  if (!check.ok) {
+    loopError.value = check.message;
+    loopErrorField.value = check.field;
+    await nextTick();
+    (check.field === 'photoSeconds' ? photoSecondsInput.value : featuredEveryNInput.value)?.focus();
+    return;
+  }
+  if (Object.keys(check.patch).length === 0) {
+    loopStatus.value = 'No changes to save.';
+    return;
+  }
+
+  settingsBusy.value = true;
+  try {
+    settings.value = await adminApi.patchSettings(check.patch);
+    syncLoopDraft(settings.value);
+    loopStatus.value = 'Loop settings saved.';
+  } catch (e) {
+    handleFailure(e);
+  } finally {
+    settingsBusy.value = false;
+  }
+}
+
+/* --------------------------- featured media --------------------------- */
+const featuredCaption = ref('');
+const featuredPicker = ref<HTMLInputElement | null>(null);
+const {
+  items: featuredItems,
+  add: addFeatured,
+  retry: retryFeatured,
+  remove: removeFeatured,
+} = useFeaturedUploader(() => {
+  void refresh();
+});
+
+function openFeaturedPicker() {
+  featuredPicker.value?.click();
+}
+
+function onFeaturedPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  if (files.length === 0) return;
+  addFeatured(files, featuredCaption.value);
+  featuredCaption.value = '';
+}
+
+const featuredPercent = (item: UploadItem) => Math.round(item.progress * 100);
+
+function featuredStatusText(item: UploadItem): string {
+  switch (item.status) {
+    case 'queued':
+      return 'Waiting…';
+    case 'preparing':
+      return 'Getting ready…';
+    case 'uploading':
+      return `Uploading… ${featuredPercent(item)}%`;
+    case 'finishing':
+      return 'Finishing…';
+    case 'done':
+      return item.resultStatus === 'processing' ? 'Uploaded — processing video' : 'Uploaded — live on screen';
+    case 'failed':
+      return 'Could not upload';
   }
 }
 
@@ -270,18 +384,164 @@ const emptyText = computed(
         <button type="button" class="min-h-11 rounded-lg px-3 text-sm text-muted" @click="logout">Log out</button>
       </header>
 
-      <div v-if="settings" class="mt-4">
-        <button
-          type="button"
-          class="min-h-12 rounded-lg px-4 font-medium disabled:opacity-50"
-          :class="settings.uploadsPaused ? 'bg-amber-500 text-white' : 'border border-line bg-white'"
-          :disabled="settingsBusy"
-          :aria-pressed="settings.uploadsPaused"
-          @click="togglePause"
+      <div v-if="settings" class="mt-4 flex flex-col gap-4">
+        <div>
+          <button
+            type="button"
+            class="min-h-12 rounded-lg px-4 font-medium disabled:opacity-50"
+            :class="settings.uploadsPaused ? 'bg-amber-500 text-white' : 'border border-line bg-white'"
+            :disabled="settingsBusy"
+            :aria-pressed="settings.uploadsPaused"
+            @click="togglePause"
+          >
+            {{ settings.uploadsPaused ? 'Uploads paused: tap to resume' : 'Pause uploads' }}
+          </button>
+        </div>
+
+        <form
+          aria-labelledby="loop-settings-heading"
+          novalidate
+          class="rounded-xl border border-line bg-white p-4"
+          @submit.prevent="saveLoopSettings"
         >
-          {{ settings.uploadsPaused ? 'Uploads paused: tap to resume' : 'Pause uploads' }}
-        </button>
+          <h2 id="loop-settings-heading" class="text-sm font-semibold text-muted">Display loop settings</h2>
+          <div class="mt-3 flex flex-wrap items-end gap-4">
+            <div class="flex flex-col gap-1">
+              <label for="photo-seconds" class="text-sm font-medium">Photo seconds</label>
+              <input
+                id="photo-seconds"
+                ref="photoSecondsInput"
+                v-model.number="loopDraft.photoSeconds"
+                name="photoSeconds"
+                type="number"
+                inputmode="numeric"
+                :min="LIMITS.photoSecondsMin"
+                :max="LIMITS.photoSecondsMax"
+                step="1"
+                :aria-invalid="loopErrorField === 'photoSeconds' ? 'true' : 'false'"
+                :aria-describedby="loopErrorField === 'photoSeconds' ? 'photo-seconds-hint loop-error' : 'photo-seconds-hint'"
+                class="min-h-11 w-28 rounded-lg border border-line bg-white px-3 text-base"
+                @input="clearLoopFieldError('photoSeconds')"
+              />
+              <span id="photo-seconds-hint" class="text-xs text-muted">
+                {{ LIMITS.photoSecondsMin }}–{{ LIMITS.photoSecondsMax }} s per photo
+              </span>
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <label for="featured-every-n" class="text-sm font-medium">Featured every N</label>
+              <input
+                id="featured-every-n"
+                ref="featuredEveryNInput"
+                v-model.number="loopDraft.featuredEveryN"
+                name="featuredEveryN"
+                type="number"
+                inputmode="numeric"
+                :min="LIMITS.featuredEveryNMin"
+                :max="LIMITS.featuredEveryNMax"
+                step="1"
+                :aria-invalid="loopErrorField === 'featuredEveryN' ? 'true' : 'false'"
+                :aria-describedby="loopErrorField === 'featuredEveryN' ? 'featured-every-n-hint loop-error' : 'featured-every-n-hint'"
+                class="min-h-11 w-28 rounded-lg border border-line bg-white px-3 text-base"
+                @input="clearLoopFieldError('featuredEveryN')"
+              />
+              <span id="featured-every-n-hint" class="text-xs text-muted">
+                1 featured per {{ LIMITS.featuredEveryNMin }}–{{ LIMITS.featuredEveryNMax }} guest items
+              </span>
+            </div>
+
+            <button
+              type="submit"
+              class="min-h-11 rounded-lg bg-accent px-4 font-semibold text-white disabled:opacity-50"
+              :disabled="settingsBusy"
+            >
+              Save loop
+            </button>
+          </div>
+          <p v-if="loopError" id="loop-error" class="mt-2 text-sm text-red-700" role="alert">{{ loopError }}</p>
+          <p v-else-if="loopStatus" class="mt-2 text-sm text-muted" role="status">{{ loopStatus }}</p>
+        </form>
       </div>
+
+      <section class="mt-4 rounded-xl border border-line bg-white p-4" aria-label="Featured media">
+        <h2 class="text-sm font-semibold text-muted">Our photos &amp; videos (featured)</h2>
+        <p class="mt-1 text-sm text-muted">Appears on the big screen right away, mixed in with guest uploads.</p>
+        <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div class="flex flex-1 flex-col gap-1">
+            <label for="featured-caption" class="text-sm font-medium">Caption (optional)</label>
+            <input
+              id="featured-caption"
+              v-model="featuredCaption"
+              name="caption"
+              type="text"
+              :maxlength="LIMITS.maxCaptionLength"
+              placeholder="Optional caption shown on the screen"
+              class="min-h-11 rounded-lg border border-line bg-white px-3 text-base"
+            />
+          </div>
+          <button
+            type="button"
+            class="min-h-11 shrink-0 rounded-lg bg-accent px-4 font-semibold text-white"
+            @click="openFeaturedPicker"
+          >
+            Add featured media
+          </button>
+          <input
+            ref="featuredPicker"
+            type="file"
+            class="hidden"
+            multiple
+            accept="image/*,video/*"
+            @change="onFeaturedPicked"
+          />
+        </div>
+
+        <div v-if="featuredItems.length > 0" class="mt-3 flex flex-col gap-2" role="list">
+          <div
+            v-for="item in featuredItems"
+            :key="item.id"
+            role="listitem"
+            class="flex items-center gap-3 rounded-lg border border-line p-2"
+          >
+            <div class="h-12 w-12 shrink-0 overflow-hidden rounded bg-paper">
+              <img v-if="item.previewUrl" :src="item.previewUrl" alt="" class="h-full w-full object-cover" />
+              <span v-else class="flex h-full w-full items-center justify-center text-xs text-muted">
+                {{ item.kind === 'video' ? 'Video' : '' }}
+              </span>
+            </div>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-medium">{{ item.name }}</p>
+              <p class="text-xs text-muted">{{ featuredStatusText(item) }}</p>
+              <progress
+                v-if="item.status === 'uploading'"
+                :value="featuredPercent(item)"
+                max="100"
+                :aria-label="`Uploading ${item.name}`"
+                class="mt-1 h-2 w-full accent-accent"
+              />
+              <p v-if="item.error" class="mt-1 text-xs text-red-700" role="alert">{{ item.error.message }}</p>
+            </div>
+            <div class="flex shrink-0 gap-1">
+              <button
+                v-if="item.status === 'failed' && item.error?.retryable"
+                type="button"
+                class="min-h-11 rounded-lg border border-line px-3 text-sm font-medium"
+                @click="retryFeatured(item.id)"
+              >
+                Try again
+              </button>
+              <button
+                v-if="item.status === 'failed' || item.status === 'done'"
+                type="button"
+                class="min-h-11 rounded-lg px-3 text-sm text-muted"
+                @click="removeFeatured(item.id)"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section v-if="screens.length > 0" class="mt-4 rounded-xl border border-line bg-white p-3" aria-label="Venue screens">
         <h2 class="text-sm font-semibold text-muted">On the big screen now</h2>
@@ -364,6 +624,7 @@ const emptyText = computed(
           :now="now"
           @approve="act(item, 'approve')"
           @hide="act(item, 'hide')"
+          @pin="pin(item)"
         />
       </ul>
     </template>

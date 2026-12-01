@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bulkModerationSchema, LIMITS, settingsPatchSchema, uploadInitSchema } from '../src/index';
+import { bulkModerationSchema, featuredInitSchema, LIMITS, settingsPatchSchema, uploadInitSchema } from '../src/index';
 
 describe('uploadInitSchema', () => {
   const base = { tableCode: 'tbl-0007', kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500_000 } as const;
@@ -55,5 +55,30 @@ describe('bulkModerationSchema', () => {
     expect(bulkModerationSchema.safeParse({ ids: ['nope'], action: 'approve' }).success).toBe(false);
     expect(bulkModerationSchema.safeParse({ ids: [id], action: 'delete' }).success).toBe(false);
     expect(bulkModerationSchema.safeParse({ ids: Array(201).fill(id), action: 'hide' }).success).toBe(false);
+  });
+});
+
+describe('featuredInitSchema', () => {
+  const base = { kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500_000 } as const;
+
+  it('accepts photos and videos without a table code and normalizes optional captions', () => {
+    expect(featuredInitSchema.parse(base)).toEqual({ ...base, caption: null });
+    expect(featuredInitSchema.parse({ ...base, caption: '  First dance  ' })).toEqual({
+      ...base,
+      caption: 'First dance',
+    });
+    expect(featuredInitSchema.parse({ ...base, caption: '   ' })).toEqual({ ...base, caption: null });
+    expect(
+      featuredInitSchema.safeParse({ kind: 'video', contentType: 'video/mp4', sizeBytes: 2_000_000, caption: null })
+        .success,
+    ).toBe(true);
+  });
+
+  it('enforces content types, size caps and caption length', () => {
+    expect(featuredInitSchema.safeParse({ ...base, contentType: 'image/heic' }).success).toBe(false);
+    expect(featuredInitSchema.safeParse({ ...base, sizeBytes: LIMITS.maxPhotoBytes + 1 }).success).toBe(false);
+    expect(
+      featuredInitSchema.safeParse({ ...base, caption: 'x'.repeat(LIMITS.maxCaptionLength + 1) }).success,
+    ).toBe(false);
   });
 });

@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { ALLOWED_CONTENT_TYPES, LIMITS, MEDIA_KINDS } from './constants';
+import { ALLOWED_CONTENT_TYPES, LIMITS, MEDIA_KINDS, type MediaKind } from './constants';
 
 export const settingsPatchSchema = z
   .object({
     uploadsPaused: z.boolean(),
-    featuredEveryN: z.number().int().min(1).max(20),
-    photoSeconds: z.number().int().min(3).max(60),
+    featuredEveryN: z.number().int().min(LIMITS.featuredEveryNMin).max(LIMITS.featuredEveryNMax),
+    photoSeconds: z.number().int().min(LIMITS.photoSecondsMin).max(LIMITS.photoSecondsMax),
   })
   .partial()
   .strict();
@@ -17,32 +17,56 @@ export const tableCodeSchema = z
   .max(32)
   .regex(/^[A-Za-z0-9_-]+$/, 'Table codes use letters, digits, - and _ only');
 
+const mediaFileFields = {
+  kind: z.enum(MEDIA_KINDS),
+  contentType: z.string().min(1).max(100),
+  sizeBytes: z.number().int().positive(),
+};
+
+function validateMediaFile(
+  value: { kind: MediaKind; contentType: string; sizeBytes: number },
+  ctx: z.RefinementCtx,
+) {
+  const allowed: readonly string[] = ALLOWED_CONTENT_TYPES[value.kind];
+  if (!allowed.includes(value.contentType)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contentType'],
+      message: `Unsupported ${value.kind} type: ${value.contentType}`,
+    });
+  }
+  const max = value.kind === 'photo' ? LIMITS.maxPhotoBytes : LIMITS.maxVideoBytes;
+  if (value.sizeBytes > max) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['sizeBytes'],
+      message: `File is too large (max ${Math.round(max / 1024 / 1024)} MB)`,
+    });
+  }
+}
+
 export const uploadInitSchema = z
   .object({
     tableCode: tableCodeSchema,
-    kind: z.enum(MEDIA_KINDS),
-    contentType: z.string().min(1).max(100),
-    sizeBytes: z.number().int().positive(),
+    ...mediaFileFields,
   })
-  .superRefine((value, ctx) => {
-    const allowed: readonly string[] = ALLOWED_CONTENT_TYPES[value.kind];
-    if (!allowed.includes(value.contentType)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['contentType'],
-        message: `Unsupported ${value.kind} type: ${value.contentType}`,
-      });
-    }
-    const max = value.kind === 'photo' ? LIMITS.maxPhotoBytes : LIMITS.maxVideoBytes;
-    if (value.sizeBytes > max) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['sizeBytes'],
-        message: `File is too large (max ${Math.round(max / 1024 / 1024)} MB)`,
-      });
-    }
-  });
+  .superRefine(validateMediaFile);
 export type UploadInit = z.infer<typeof uploadInitSchema>;
+
+export const featuredInitSchema = z
+  .object({
+    ...mediaFileFields,
+    caption: z
+      .string()
+      .trim()
+      .max(LIMITS.maxCaptionLength, `Caption is too long (max ${LIMITS.maxCaptionLength} characters)`)
+      .transform((s) => (s.length === 0 ? null : s))
+      .nullish()
+      .transform((v) => v ?? null),
+  })
+  .superRefine(validateMediaFile);
+export type FeaturedInit = z.input<typeof featuredInitSchema>;
+export type FeaturedInitParsed = z.output<typeof featuredInitSchema>;
 
 const mediaId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/, 'Not a valid media id');
 

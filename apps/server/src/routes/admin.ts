@@ -2,6 +2,7 @@ import {
   adminLoginSchema,
   ADMIN_LIST_STATUSES,
   bulkModerationSchema,
+  featuredInitSchema,
   MEDIA_STATUSES,
   settingsPatchSchema,
   type AdminDisplayState,
@@ -12,6 +13,7 @@ import {
   type MediaStatus,
   type ModerationAction,
   type ModerationResult,
+  type PinResult,
 } from '@wedding/shared';
 import { Hono, type Context, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -24,12 +26,13 @@ import type { DB } from '../db';
 import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
 import { isHttps } from '../device';
 import { fail } from '../http';
-import { MEDIA_ID_PATTERN } from '../ids';
+import { MEDIA_ID_PATTERN, newMediaId } from '../ids';
 import { publicEndpointFromRequest } from '../public-endpoint';
 import type { Logger } from '../logger';
 import { FailureLimiter } from '../rate-limit';
 import { readSettings, writeSettings } from '../settings';
 import type { Storage } from '../storage';
+import { completeUploadedMedia, rawObjectKey, type CompletableMediaRow } from '../upload-complete';
 
 export interface AdminDeps {
   db: DB;
@@ -37,6 +40,7 @@ export interface AdminDeps {
   logger: Logger;
   admin: AdminConfig;
   now?: () => number;
+  newMediaId?: () => string;
   /** Development: build thumbnail links from the browser's own host on this port. */
   publicStoragePort?: number;
   /** What the venue screens are showing (shared with the public display routes). */
@@ -65,6 +69,7 @@ interface MediaRow {
   kind: 'photo' | 'video';
   status: MediaStatus;
   is_featured: number;
+  pinned_at: number | null;
   caption: string | null;
   label: string | null;
   size_bytes: number | null;
@@ -91,7 +96,17 @@ const invalid = (c: Context, error: z.ZodError) =>
     400,
   );
 
-export function adminRoutes({ db, storage, logger, admin, now = Date.now, publicStoragePort, displayState = new DisplayState() }: AdminDeps) {
+export function adminRoutes({
+  db,
+  storage,
+  logger,
+  admin,
+  now = Date.now,
+  newMediaId: makeId,
+  publicStoragePort,
+  displayState = new DisplayState(),
+}: AdminDeps) {
+  const makeMediaId = makeId ?? (() => newMediaId(now()));
   const app = new Hono();
 
   app.use('*', async (c, next) => {
@@ -170,13 +185,15 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
   });
 
   // Everything below needs a valid session.
-  for (const path of ['/media', '/media/*', '/settings', '/display', '/display/*']) app.use(path, requireAdmin, requireJson);
+  for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*'])
+    app.use(path, requireAdmin, requireJson);
 
   const toItem = async (r: MediaRow, publicEndpoint: string | undefined): Promise<AdminMediaItem> => ({
     id: r.id,
     kind: r.kind,
     status: r.status,
     isFeatured: r.is_featured === 1,
+    pinned: r.pinned_at !== null,
     caption: r.caption,
     tableLabel: r.label,
     sizeBytes: r.size_bytes,
@@ -202,7 +219,7 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
     }
     const rows = db
       .prepare(
-        `SELECT m.id, m.kind, m.status, m.is_featured, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
+        `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
            FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id
           WHERE m.status = @status ${after}
           ORDER BY m.created_at DESC, m.id DESC LIMIT @limit`,
@@ -261,6 +278,92 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
     });
   }
 
+  /** Pin an approved item so the venue display shows it next (cleared once shown or hidden). */
+  app.post('/media/:id/pin', (c) => {
+    const id = c.req.param('id');
+    const row = MEDIA_ID_PATTERN.test(id)
+      ? (db.prepare('SELECT status FROM media WHERE id = ?').get(id) as { status: MediaStatus } | undefined)
+      : undefined;
+    if (!row) return fail(c, 404, 'not_found', 'We could not find that upload.');
+    if (row.status !== 'approved') {
+      return fail(c, 409, 'invalid_transition', `Only approved items can be shown next (it is ${row.status}).`, {
+        status: row.status,
+      });
+    }
+
+    const t = now();
+    const res = db.prepare("UPDATE media SET pinned_at = ? WHERE id = ? AND status = 'approved'").run(t, id);
+    if (res.changes !== 1) {
+      const current = db.prepare('SELECT status FROM media WHERE id = ?').get(id) as { status: MediaStatus };
+      return fail(
+        c,
+        409,
+        'invalid_transition',
+        `Only approved items can be shown next (it is ${current.status}).`,
+        { status: current.status },
+      );
+    }
+    logger.info({ mediaId: id }, 'pinned');
+    return c.json<PinResult>({ id, pinnedAt: t });
+  });
+
+  /* ----------------------------- featured media ----------------------------- */
+
+  app.post(
+    '/featured/init',
+    bodyLimit({ maxSize: 4 * 1024, onError: (c) => fail(c, 413, 'payload_too_large', 'That request was too large.') }),
+    async (c) => {
+      const body = await readJson(c);
+      if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
+      const parsed = featuredInitSchema.safeParse(body.value);
+      if (!parsed.success) return invalid(c, parsed.error);
+
+      const input = parsed.data;
+      const id = makeMediaId();
+      const rawKey = rawObjectKey(id, input.contentType);
+      const url = await storage.presignPut(
+        rawKey,
+        input.contentType,
+        undefined,
+        publicStoragePort ? publicEndpointFromRequest(c, publicStoragePort) : undefined,
+      );
+
+      db.prepare(
+        `INSERT INTO media (id, seating_table_id, device_id, kind, status, is_featured, caption, content_type, raw_key, size_bytes, created_at)
+         VALUES (@id, NULL, NULL, @kind, 'uploading', 1, @caption, @contentType, @rawKey, @size, @createdAt)`,
+      ).run({
+        id,
+        kind: input.kind,
+        caption: input.caption,
+        contentType: input.contentType,
+        rawKey,
+        size: input.sizeBytes,
+        createdAt: now(),
+      });
+
+      logger.info({ mediaId: id, kind: input.kind, sizeBytes: input.sizeBytes }, 'featured upload started');
+      return c.json(
+        {
+          mediaId: id,
+          upload: { url, method: 'PUT', headers: { 'Content-Type': input.contentType } },
+        },
+        201,
+      );
+    },
+  );
+
+  app.post('/featured/:id/complete', async (c) => {
+    const id = c.req.param('id');
+    const row = MEDIA_ID_PATTERN.test(id)
+      ? (db
+          .prepare('SELECT id, kind, status, content_type, raw_key FROM media WHERE id = ? AND is_featured = 1')
+          .get(id) as CompletableMediaRow | undefined)
+      : undefined;
+    if (!row) return fail(c, 404, 'not_found', 'We could not find that upload.');
+
+    return completeUploadedMedia(c, { db, storage, logger, row, skipModeration: true, now: now() });
+  });
+
   /* ------------------------------ venue display ------------------------------ */
 
   // Which screens are polling and what each shows, so the helper can hide it or press Next.
@@ -271,7 +374,7 @@ export function adminRoutes({ db, storage, logger, admin, now = Date.now, public
         const row = s.current
           ? (db
               .prepare(
-                `SELECT m.id, m.kind, m.status, m.is_featured, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
+                `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.created_at, m.approved_at, m.raw_key
                    FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id WHERE m.id = ?`,
               )
               .get(s.current) as MediaRow | undefined)

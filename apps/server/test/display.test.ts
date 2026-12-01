@@ -113,6 +113,52 @@ describe('GET /api/display/playlist', () => {
     t.db.prepare("UPDATE settings SET value = '3' WHERE key = 'featured_every_n'").run();
     expect((await t.playlist()).body).toMatchObject({ photoSeconds: 12, featuredEveryN: 3 });
   });
+
+  it('puts pinned items first in pin order and clears the pin once shown or hidden', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const g1 = t.add({ approvedAt: T0 + 100 });
+    const g2 = t.add({ approvedAt: T0 + 200 });
+    const f1 = t.add({ featured: true });
+
+    t.clock.now += 1000;
+    expect((await t.admin('POST', `/api/admin/media/${f1}/pin`, cookie)).status).toBe(200);
+    t.clock.now += 1000;
+    expect((await t.admin('POST', `/api/admin/media/${g1}/pin`, cookie)).status).toBe(200);
+
+    const first = (await t.playlist()).body;
+    expect(first.items.map((i) => ({ id: i.id, pinned: i.pinned }))).toEqual([
+      { id: f1, pinned: true },
+      { id: g1, pinned: true },
+      { id: g2, pinned: false },
+    ]);
+
+    // Reporting f1 as shown via /now clears only f1's pin.
+    expect((await t.app.request(`/api/display/now?screen=1&current=${f1}`)).status).toBe(204);
+    const second = (await t.playlist()).body;
+    expect(second.items.map((i) => ({ id: i.id, pinned: i.pinned }))).toEqual([
+      { id: g1, pinned: true },
+      { id: g2, pinned: false },
+      { id: f1, pinned: false },
+    ]);
+
+    // Polling playlist with current=g1 clears g1's pin before returning items.
+    const third = (await t.playlist(`?screen=1&current=${g1}`)).body;
+    expect(third.items.map((i) => ({ id: i.id, pinned: i.pinned }))).toEqual([
+      { id: g2, pinned: false },
+      { id: g1, pinned: false },
+      { id: f1, pinned: false },
+    ]);
+
+    // Hiding a pinned item also clears its pin.
+    await t.admin('POST', `/api/admin/media/${g2}/pin`, cookie);
+    await t.admin('POST', `/api/admin/media/${g2}/hide`, cookie);
+    const row = t.db.prepare('SELECT status, pinned_at FROM media WHERE id = ?').get(g2) as {
+      status: string;
+      pinned_at: number | null;
+    };
+    expect(row).toEqual({ status: 'hidden', pinned_at: null });
+  });
 });
 
 describe('GET /api/display/now', () => {
