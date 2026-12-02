@@ -37,7 +37,7 @@
   - Tap **Pin** on approved VIP/speech moments to jump them to the front of the screen queue.
   - Tap **Pause uploads** only in an emergency (for example abuse or network saturation).
 - **Screens panel:** If something on the live display needs changing immediately, tap **Next** or **Hide** directly from `/admin` instead of walking to the laptop.
-- **Tables & QR codes panel:** If a table loses its printed card, tap **Show QR** so guests can scan right off your screen (or tap **Print** for a fresh card). If the venue adds an extra table, enter the count and tap **Create tables**, then rename it. *(Note: the **Featured media** section uses a separate VIP passcode kept by Allan.)*
+- **Tables & QR codes panel:** If a table loses its printed card, tap **Show QR** so guests can scan right off your screen (or tap **Print** for a fresh card). If the venue adds an extra table, enter the count and tap **Create tables**, then rename it. *(Note: **Featured media**, **Tables**, **Moderators**, and **Settings** are restricted to the couple login.)*
 
 ---
 

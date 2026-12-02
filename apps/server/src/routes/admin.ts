@@ -19,6 +19,8 @@ import {
   type AdminTable,
   type AdminTableCreateResult,
   type AdminTableList,
+  type AdminTableMetric,
+  type AdminTableMetrics,
   type AdminUserList,
   type BulkModerationResult,
   type DeleteMediaResult,
@@ -290,7 +292,7 @@ export function adminRoutes({
   });
 
   // Everything below needs a valid session.
-  for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*', '/tables', '/tables/*', '/users', '/users/*'])
+  for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*', '/metrics', '/metrics/*', '/tables', '/tables/*', '/users', '/users/*'])
     app.use(path, requireAdmin, requireJson);
 
   // Setup, featured media, tables, and user management belong exclusively to the couple (super admin).
@@ -559,6 +561,83 @@ export function adminRoutes({
     if (skip === null) return fail(c, 404, 'not_found', 'That screen is not connected right now.');
     logger.info({ screen }, 'display: next');
     return c.json({ screen, skip });
+  });
+
+  /* -------------------------------- metrics -------------------------------- */
+
+  // Table leaderboard for admins and moderators (approved guest uploads ranked first, unique phones tie-breaker).
+  app.get('/metrics/tables', (c) => {
+    interface TableMetricRow {
+      table_id: number;
+      label: string;
+      approved_count: number;
+      approved_photos: number;
+      approved_videos: number;
+      pending_count: number;
+      unique_devices: number;
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT
+           t.id AS table_id,
+           t.label,
+           COUNT(CASE WHEN m.status = 'approved' THEN 1 END) AS approved_count,
+           COUNT(CASE WHEN m.status = 'approved' AND m.kind = 'photo' THEN 1 END) AS approved_photos,
+           COUNT(CASE WHEN m.status = 'approved' AND m.kind = 'video' THEN 1 END) AS approved_videos,
+           COUNT(CASE WHEN m.status = 'pending' THEN 1 END) AS pending_count,
+           COUNT(DISTINCT CASE WHEN m.status = 'approved' THEN m.device_id END) AS unique_devices
+         FROM seating_tables t
+         LEFT JOIN media m ON m.seating_table_id = t.id AND m.is_featured = 0
+         GROUP BY t.id, t.label
+         ORDER BY approved_count DESC, unique_devices DESC, pending_count DESC, t.id ASC`,
+      )
+      .all() as TableMetricRow[];
+
+    const tables: AdminTableMetric[] = rows.map((r) => ({
+      tableId: r.table_id,
+      label: r.label,
+      approvedCount: r.approved_count,
+      approvedPhotos: r.approved_photos,
+      approvedVideos: r.approved_videos,
+      pendingCount: r.pending_count,
+      uniqueDevices: r.unique_devices,
+    }));
+
+    const globalDevicesRow = db
+      .prepare(
+        `SELECT COUNT(DISTINCT device_id) AS n
+           FROM media
+          WHERE is_featured = 0
+            AND seating_table_id IS NOT NULL
+            AND status = 'approved'`,
+      )
+      .get() as { n: number };
+
+    let approvedCount = 0;
+    let approvedPhotos = 0;
+    let approvedVideos = 0;
+    let pendingCount = 0;
+    let activeTables = 0;
+    for (const t of tables) {
+      approvedCount += t.approvedCount;
+      approvedPhotos += t.approvedPhotos;
+      approvedVideos += t.approvedVideos;
+      pendingCount += t.pendingCount;
+      if (t.approvedCount > 0) activeTables += 1;
+    }
+
+    return c.json<AdminTableMetrics>({
+      tables,
+      totals: {
+        approvedCount,
+        approvedPhotos,
+        approvedVideos,
+        pendingCount,
+        activeTables,
+        uniqueDevices: globalDevicesRow.n,
+      },
+    });
   });
 
   /* -------------------------------- settings -------------------------------- */

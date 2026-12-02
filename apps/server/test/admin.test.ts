@@ -800,3 +800,100 @@ describe('couple-only permanent media deletion', () => {
     expect((await t.send('DELETE', `/api/admin/media/${hiddenId}`, { cookie: superCookie, body: {} })).status).toBe(200);
   });
 });
+
+describe('table leaderboard metrics', () => {
+  it('ranks tables by approved guest uploads with unique phones as tie-breaker and allows moderators', async () => {
+    const t = setup();
+    const superCookie = await t.login();
+
+    // Add a 3rd table so we can test 0-upload tables, tie-breaking, and ranking.
+    const extraRes = await t.send('POST', '/api/admin/tables', { cookie: superCookie, body: { count: 1 } });
+    expect(extraRes.status).toBe(201);
+    const allTables = ((await extraRes.json()) as { tables: { id: number; label: string }[] }).tables;
+    const [t1, t2, t3] = allTables as [{ id: number; label: string }, { id: number; label: string }, { id: number; label: string }];
+
+    // Helper to insert media with a specific device_id
+    const insertWithDevice = (tableId: number | null, deviceId: string | null, status: string, kind: 'photo' | 'video' = 'photo', featured = 0) => {
+      const id = t.addMedia({ table: tableId, status, kind, featured });
+      t.db.prepare('UPDATE media SET device_id = ? WHERE id = ?').run(deviceId, id);
+      return id;
+    };
+
+    // Table 1: 2 approved (both from dev-a), 1 hidden (dev-z, excluded), 1 pending (dev-p)
+    insertWithDevice(t1.id, 'dev-a', 'approved', 'photo');
+    insertWithDevice(t1.id, 'dev-a', 'approved', 'video');
+    insertWithDevice(t1.id, 'dev-z', 'hidden', 'photo');
+    insertWithDevice(t1.id, 'dev-p', 'pending', 'photo');
+
+    // Table 2: 2 approved (from dev-b and dev-c -> wins tie-breaker over Table 1!), plus dev-a also uploaded here? No, keep dev-a separate to test global distinct devices:
+    // Let's have dev-a upload to Table 2 as well, plus dev-b: Table 2 has 2 approved & 2 unique devices (dev-a, dev-b).
+    insertWithDevice(t2.id, 'dev-a', 'approved', 'photo');
+    insertWithDevice(t2.id, 'dev-b', 'approved', 'photo');
+    // Rejected upload on Table 2 should not count
+    insertWithDevice(t2.id, 'dev-r', 'rejected', 'photo');
+
+    // Featured upload (no table) should never count
+    insertWithDevice(null, null, 'approved', 'photo', 1);
+
+    // Table 3: 0 approved, 0 pending
+
+    // Unauthenticated is rejected
+    expect((await t.send('GET', '/api/admin/metrics/tables')).status).toBe(401);
+
+    // Moderator can read leaderboard too
+    const createdMod = await t.send('POST', '/api/admin/users', {
+      cookie: superCookie,
+      body: { username: 'mc', displayName: 'MC', passcode: 'mc-pass-123' },
+    });
+    expect(createdMod.status).toBe(201);
+    const modLogin = await t.send('POST', '/api/admin/login', {
+      body: { username: 'mc', passcode: 'mc-pass-123' },
+    });
+    const modCookie = modLogin.headers.get('set-cookie')!.split(';')[0]!;
+
+    const res = await t.send('GET', '/api/admin/metrics/tables', { cookie: modCookie });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+
+    expect(data).toEqual({
+      tables: [
+        {
+          tableId: t2.id,
+          label: t2.label,
+          approvedCount: 2,
+          approvedPhotos: 2,
+          approvedVideos: 0,
+          pendingCount: 0,
+          uniqueDevices: 2,
+        },
+        {
+          tableId: t1.id,
+          label: t1.label,
+          approvedCount: 2,
+          approvedPhotos: 1,
+          approvedVideos: 1,
+          pendingCount: 1,
+          uniqueDevices: 1,
+        },
+        {
+          tableId: t3.id,
+          label: t3.label,
+          approvedCount: 0,
+          approvedPhotos: 0,
+          approvedVideos: 0,
+          pendingCount: 0,
+          uniqueDevices: 0,
+        },
+      ],
+      totals: {
+        approvedCount: 4,
+        approvedPhotos: 3,
+        approvedVideos: 1,
+        pendingCount: 1,
+        activeTables: 2,
+        // dev-a uploaded at both t1 and t2, dev-b at t2 -> 2 distinct devices globally
+        uniqueDevices: 2,
+      },
+    });
+  });
+});

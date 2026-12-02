@@ -7,6 +7,7 @@ import type {
   AdminTable,
   AdminTableCreateResult,
   AdminTableList,
+  AdminTableMetrics,
   AdminUser,
   AdminUserList,
   AppSettings,
@@ -75,6 +76,7 @@ export interface AdminApi {
   completeFeatured(id: string): Promise<UploadCompleteResponse>;
   displayScreens(): Promise<AdminDisplayState>;
   nextOnScreen(screen: string): Promise<void>;
+  tableMetrics(): Promise<AdminTableMetrics>;
   getSettings(): Promise<AppSettings>;
   patchSettings(patch: SettingsPatch): Promise<AppSettings>;
   listTables(): Promise<AdminTableList>;
@@ -115,6 +117,7 @@ export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): 
     nextOnScreen: async (screen) => {
       await request(`${base}/display/${encodeURIComponent(screen)}/next`, jsonPost());
     },
+    tableMetrics: () => request<AdminTableMetrics>(`${base}/metrics/tables`),
     getSettings: () => request<AppSettings>(`${base}/settings`),
     patchSettings: (patch) =>
       request<AppSettings>(`${base}/settings`, {

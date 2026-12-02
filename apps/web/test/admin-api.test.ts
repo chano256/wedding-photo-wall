@@ -152,4 +152,16 @@ describe('admin api client', () => {
     expect(r.calls[0]?.init?.method).toBe('DELETE');
     expect(new Headers(r.calls[0]?.init?.headers).get('content-type')).toBe('application/json');
   });
+
+  it('fetches table leaderboard metrics', async () => {
+    const r = recorder(() =>
+      json(200, {
+        tables: [],
+        totals: { approvedCount: 0, approvedPhotos: 0, approvedVideos: 0, pendingCount: 0, activeTables: 0, uniqueDevices: 0 },
+      }),
+    );
+    const res = await r.api.tableMetrics();
+    expect(r.calls[0]?.url).toBe('/api/admin/metrics/tables');
+    expect(res.totals.approvedCount).toBe(0);
+  });
 });

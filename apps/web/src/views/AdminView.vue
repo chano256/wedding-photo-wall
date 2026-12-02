@@ -8,6 +8,7 @@ import {
   type AdminMediaItem,
   type AdminSessionUser,
   type AdminTable,
+  type AdminTableMetrics,
   type AdminUser,
   type AppSettings,
   type MediaStatus,
@@ -23,6 +24,7 @@ import ConfirmDialog from '../components/admin/ConfirmDialog.vue';
 import FeaturedPanel from '../components/admin/FeaturedPanel.vue';
 import LoopSettingsPanel from '../components/admin/LoopSettingsPanel.vue';
 import MediaLightbox from '../components/admin/MediaLightbox.vue';
+import TableLeaderboard from '../components/admin/TableLeaderboard.vue';
 import TablesQrPanel from '../components/admin/TablesQrPanel.vue';
 import UsersPanel from '../components/admin/UsersPanel.vue';
 import { useFeaturedUploader } from '../composables/useFeaturedUploader';
@@ -49,6 +51,7 @@ function resetSessionState() {
   currentUser.value = null;
   section.value = 'moderate';
   tables.value = [];
+  tableMetrics.value = null;
   users.value = [];
 }
 
@@ -82,6 +85,7 @@ const items = ref<AdminMediaItem[]>([]);
 const counts = ref(zeroCounts());
 const settings = ref<AppSettings | null>(null);
 const screens = ref<AdminDisplayScreen[]>([]);
+const tableMetrics = ref<AdminTableMetrics | null>(null);
 const busy = ref(new Set<string>());
 const error = ref('');
 const now = ref(Date.now());
@@ -120,6 +124,14 @@ async function refreshScreens() {
   }
 }
 
+async function refreshTableMetrics() {
+  try {
+    tableMetrics.value = await adminApi.tableMetrics();
+  } catch {
+    /* the leaderboard is a convenience; never let it break moderation */
+  }
+}
+
 async function refresh() {
   if (inFlight) return;
   inFlight = true;
@@ -130,7 +142,7 @@ async function refresh() {
     counts.value = result.counts;
     now.value = Date.now();
     error.value = '';
-    await refreshScreens();
+    await Promise.all([refreshScreens(), refreshTableMetrics()]);
   } catch (e) {
     handleFailure(e);
   } finally {
@@ -372,6 +384,7 @@ async function createNewTables(rawCount: number) {
   try {
     const result = await adminApi.createTables(count);
     tables.value = result.tables;
+    void refreshTableMetrics();
     createTablesFeedback.value = {
       ok: true,
       text: `Created ${result.created.length} ${result.created.length === 1 ? 'table' : 'tables'}.`,
@@ -592,6 +605,7 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
 
         <template v-if="section === 'moderate'">
           <AdminLiveScreens :screens="screens" @next="nextOnScreen" @hide="hideOnScreen" />
+          <TableLeaderboard :metrics="tableMetrics" />
 
           <div class="flex flex-wrap items-center gap-2" role="tablist" aria-label="Moderation queues">
             <button

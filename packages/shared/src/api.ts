@@ -76,6 +76,29 @@ export interface AdminTableCreateResult {
   tables: AdminTable[];
 }
 
+export interface AdminTableMetric {
+  tableId: number;
+  label: string;
+  approvedCount: number;
+  approvedPhotos: number;
+  approvedVideos: number;
+  pendingCount: number;
+  uniqueDevices: number;
+}
+
+/** GET /api/admin/metrics/tables */
+export interface AdminTableMetrics {
+  tables: AdminTableMetric[];
+  totals: {
+    approvedCount: number;
+    approvedPhotos: number;
+    approvedVideos: number;
+    pendingCount: number;
+    activeTables: number;
+    uniqueDevices: number;
+  };
+}
+
 /** Tabs the moderation screen can list. */
 export const ADMIN_LIST_STATUSES = ['pending', 'approved', 'hidden', 'processing'] as const;
 export type AdminListStatus = (typeof ADMIN_LIST_STATUSES)[number];
