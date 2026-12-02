@@ -45,17 +45,18 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisible);
 });
 
-const canUpload = computed(() => load.value.state === 'ready' && !load.value.paused);
+const canUpload = computed(() => load.value.state === 'ready' && !load.value.paused && !busy.value);
 
 function openPicker() {
+  if (!canUpload.value) return;
   picker.value?.click();
 }
 
 function onPicked(event: Event) {
   const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
+  const file = input.files?.[0];
   input.value = ''; // lets the same file be chosen again
-  if (files.length > 0) add(files);
+  if (file && !busy.value) add([file]);
 }
 
 const uploaded = computed(() => items.value.filter((i) => i.status === 'done').length);
@@ -125,9 +126,9 @@ function statusText(item: UploadItem): string {
         :disabled="!canUpload"
         @click="openPicker"
       >
-        {{ items.length > 0 ? 'Add more' : 'Add photos or videos' }}
+        {{ busy ? 'Uploading…' : items.length > 0 ? 'Add another' : 'Add a photo or video' }}
       </button>
-      <input ref="picker" type="file" class="hidden" multiple accept="image/*,video/*" @change="onPicked" />
+      <input ref="picker" type="file" class="hidden" accept="image/*,video/*" @change="onPicked" />
 
       <p v-if="allDone" class="rounded-xl bg-white p-4 font-medium" role="status">
         Thank you! Your moments will appear on the big screen after a quick check.

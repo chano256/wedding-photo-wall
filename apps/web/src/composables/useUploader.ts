@@ -15,6 +15,7 @@ export function useUploader(tableCode: string) {
     put: putWithProgress,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     releasePreview: (url) => URL.revokeObjectURL(url),
+    concurrency: 1,
   });
   uploader.subscribe((list) => {
     items.value = list;

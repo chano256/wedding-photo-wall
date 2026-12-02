@@ -4,6 +4,7 @@ import { createApp } from '../src/app';
 import { createLogger } from '../src/logger';
 import { MEDIA_ID_PATTERN } from '../src/ids';
 import type { UploadLimits } from '../src/routes/uploads';
+import { DEFAULT_UPLOAD_LIMITS } from '../src/routes/uploads';
 import { seedTables } from '../src/tables';
 import { freshDb } from './helpers';
 import { MemoryStorage, SAMPLE_BYTES } from './memory-storage';
@@ -238,6 +239,12 @@ describe('POST /api/uploads/init', () => {
 
       // A different IP is unaffected.
       expect((await trusted.post('/api/uploads/init', trusted.photoInit, undefined, { 'x-forwarded-for': '203.0.113.9' })).status).toBe(201);
+    });
+
+    it('uses a fair 10-per-10-min default per-device limit while allowing 200+ on shared venue Wi-Fi', () => {
+      expect(DEFAULT_UPLOAD_LIMITS.perDevice).toEqual({ max: 10, windowMs: 10 * 60_000 });
+      expect(DEFAULT_UPLOAD_LIMITS.perIp?.max).toBeGreaterThanOrEqual(200);
+      expect(DEFAULT_UPLOAD_LIMITS.global.max).toBeGreaterThanOrEqual(200);
     });
   });
 });

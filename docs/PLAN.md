@@ -124,7 +124,7 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 - Browser launched in kiosk mode with autoplay allowed; OS sleep and updates disabled.
 
 ### Resilience and security
-- **Do not rate-limit by IP alone**: guests share one router/carrier IP. Limit per device (cookie ID), for example 30 uploads per 10 minutes, with a generous per-IP ceiling.
+- **Do not rate-limit by IP alone**: guests share one router/carrier IP. Guests upload **1 file at a time**, limited per device (cookie ID) to **10 uploads per 10 minutes**, with a generous per-IP ceiling (300/min behind trusted proxy) and global ceiling (600/min).
 - Content-type allowlist; random object keys; private bucket; presigned GET URLs expire (hours, not days).
 - Global "pause uploads" switch.
 - Admin protected by a long passcode with login lockout. Cloudflare in front protects against abuse and bots in production.
@@ -144,7 +144,7 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 
 **Devices:** at least one iPhone and one low-end Android, on the real router Wi-Fi.
 
-**Load (k6 or similar):** 200 simulated guests, 3-5 uploads each over 10 minutes, with a burst scenario where 50 upload at once. Targets: no failed uploads, playlist updates within about 10s of approval, server memory stays flat.
+**Load (k6 or similar):** 200 simulated guests uploading 1 file at once, followed by steady single-file uploads (4 total per guest over 10 minutes). Targets: no failed uploads, playlist updates within about 10s of approval, server memory stays flat.
 
 **Chaos tests:**
 - Kill the app container mid-upload, then confirm recovery

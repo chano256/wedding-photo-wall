@@ -76,14 +76,16 @@ try {
   page = await newPage();
   await page.goto(`${base}/t/${code}`, { waitUntil: 'networkidle0' });
   const body0 = await page.$eval('body', (b) => b.innerText);
-  check('page shows table label and main button', body0.includes('Table 1') && body0.includes('Add photos or videos'), JSON.stringify(body0.slice(0, 60)));
+  check('page shows table label and main button', body0.includes('Table 1') && body0.includes('Add a photo or video'), JSON.stringify(body0.slice(0, 60)));
   await page.screenshot({ path: OUT + 'shot-empty.png' });
 
-  /* C. a mixed batch of good and bad files ----------------------------------*/
+  /* C. a mixed batch of good and bad files (1 at a time) --------------------*/
   const files = ['big.jpg', 'portrait_exif.jpg', 'transparent.png', 'short.mp4', 'long.mp4', 'notes.txt', 'fake.mp4'];
-  const input = await page.$('input[type=file]');
-  await input.uploadFile(...files.map(A));
-  await waitTerminal(page, files.length);
+  for (let i = 0; i < files.length; i++) {
+    const input = await page.$('input[type=file]');
+    await input.uploadFile(A(files[i]));
+    await waitTerminal(page, i + 1);
+  }
   const t = await texts(page);
   console.log('\n  UI list:'); t.forEach((x, i) => console.log(`   ${files[i].padEnd(18)} ${x}`));
   console.log();
@@ -161,14 +163,16 @@ try {
     check('unpausing re-enables the button by itself (polling)', true);
   } catch { check('unpausing re-enables the button by itself (polling)', false); }
 
-  /* F. a brand-new guest (no cookies yet) sends several small photos at once --------- */
+  /* F. a brand-new guest (no cookies yet) sends several small photos 1 at a time --------- */
   const guest = await browser.createBrowserContext();
   const gpage = await guest.newPage();
   await gpage.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await gpage.goto(`${base}/t/${code}`, { waitUntil: 'networkidle0' });
   const beforeF = rows().length;
-  await (await gpage.$('input[type=file]')).uploadFile(...[0, 1, 2, 3].map((i) => A(`tiny${i}.jpg`)));
-  await waitTerminal(gpage, 4, 60000);
+  for (let i = 0; i < 4; i++) {
+    await (await gpage.$('input[type=file]')).uploadFile(A(`tiny${i}.jpg`));
+    await waitTerminal(gpage, i + 1, 60000);
+  }
   const tF = await texts(gpage);
   const newRows = rows().slice(beforeF);
   check('first-time guest, 4 photos at once: every one shows Uploaded', tF.every((x) => /Uploaded/.test(x)), tF.map((x) => x.split(' ')[0]).join(','));

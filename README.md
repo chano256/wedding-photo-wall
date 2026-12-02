@@ -96,8 +96,8 @@ Screenshots land in `out/`. Exit code 0 means every check passed.
 Requires `pnpm build` and `k6` (`test:load`). Both scripts spin up a throwaway SQLite DB, an in-memory S3 mock, and the compiled server automatically:
 ```bash
 pnpm test:chaos          # real-process crash/restart, 507 quota, corrupt upload & outage checks
-pnpm test:load           # quick 200-VU + 50-burst k6 check (~18s) with server RSS monitoring
-pnpm test:load -- --full # full 10-minute reception load profile (200 guests + 50-upload burst)
+pnpm test:load           # quick 200-guests-at-once + second wave k6 check (~18s) with server RSS monitoring
+pnpm test:load -- --full # full 10-minute reception load profile (200 at once + steady single uploads)
 ```
 To run `k6` against a live Docker/RustFS stack instead, pass `BASE_URL`, `TABLE_CODE`, and `ADMIN_PASSCODE`.
 

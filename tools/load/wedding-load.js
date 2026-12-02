@@ -28,22 +28,22 @@ export const options =
   MODE === 'full'
     ? {
         scenarios: {
+          all_200_at_once: {
+            executor: 'per-vu-iterations',
+            exec: 'burstUpload',
+            vus: 200,
+            iterations: 1,
+            startTime: '0s',
+            maxDuration: '1m',
+          },
           steady_guests: {
             executor: 'per-vu-iterations',
             exec: 'guestUpload',
             vus: 200,
-            iterations: 4,
-            startTime: '0s',
-            maxDuration: '10m',
+            iterations: 3,
+            startTime: '1m',
+            maxDuration: '9m',
             gracefulStop: '15s',
-          },
-          burst_50: {
-            executor: 'per-vu-iterations',
-            exec: 'burstUpload',
-            vus: 50,
-            iterations: 1,
-            startTime: '2m',
-            maxDuration: '1m',
           },
           admin_moderator: {
             executor: 'constant-vus',
@@ -68,20 +68,20 @@ export const options =
       }
     : {
         scenarios: {
-          burst_50: {
+          all_200_at_once: {
             executor: 'per-vu-iterations',
             exec: 'burstUpload',
-            vus: 50,
+            vus: 200,
             iterations: 1,
             startTime: '0s',
             maxDuration: '30s',
           },
-          steady_guests: {
+          second_wave: {
             executor: 'per-vu-iterations',
             exec: 'guestUpload',
-            vus: 150,
-            iterations: 2,
-            startTime: '2s',
+            vus: 200,
+            iterations: 1,
+            startTime: '4s',
             maxDuration: '30s',
             gracefulStop: '10s',
           },
