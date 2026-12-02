@@ -105,21 +105,26 @@ export interface DisplayItem {
   caption: string | null;
   /** Our own (featured) media rather than a guest upload. */
   featured: boolean;
+  /** Table label where a guest photo/video was uploaded (null for featured media). */
+  tableLabel?: string | null;
   /** Pinned by an admin to show next (once). */
   pinned?: boolean;
 }
 
 /**
  * GET /api/display/playlist?screen=<name>&current=<media id>
- * `items` holds approved guest media newest first, then featured media. The screen decides the
- * order it plays them in (new guest items first, one featured item every `featuredEveryN`).
- * `skip` changes whenever an admin presses Next for this screen.
+ * `items` holds approved guest media newest first (interleaved fairly across devices),
+ * then featured media. The screen decides the order it plays them in (new guest items first,
+ * one featured item every `featuredEveryN`). `skip` changes whenever an admin presses Next
+ * for this screen.
  */
 export interface DisplayPlaylist {
   items: DisplayItem[];
   photoSeconds: number;
   featuredEveryN: number;
   skip: number;
+  /** Total approved guest items (used for the periodic collage memory counter). */
+  totalGuestCount?: number;
 }
 
 /** A screen that polled recently, as listed to the admin by GET /api/admin/display. */

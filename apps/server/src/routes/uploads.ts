@@ -28,11 +28,11 @@ export interface UploadLimits {
 
 /**
  * Guests upload 1 file at a time so everyone gets a fair turn on the shared venue Wi-Fi;
- * 10 uploads per 10 minutes per device prevents any single phone from flooding the queue while
+ * 4 uploads per 10 minutes per device prevents any single phone from flooding the queue while
  * keeping per-IP and global ceilings generous enough for all ~200 guests uploading at once.
  */
 export const DEFAULT_UPLOAD_LIMITS: UploadLimits = {
-  perDevice: { max: 10, windowMs: 10 * 60_000 },
+  perDevice: { max: 4, windowMs: 10 * 60_000 },
   perIp: { max: 300, windowMs: 60_000 },
   global: { max: 600, windowMs: 60_000 },
 };

@@ -26,9 +26,60 @@ interface Row {
   caption: string | null;
   is_featured: number;
   pinned_at: number | null;
+  device_id: string | null;
+  table_label: string | null;
   raw_key: string;
   web_key: string | null;
   thumb_key: string | null;
+}
+
+/**
+ * Reorder newest-first guest items round-robin by sender (`device_id`, falling back to
+ * `table_label` or `id`) so consecutive slides rotate fairly across guests without losing
+ * recency order within each guest's own uploads.
+ */
+export function interleaveGuestRows<
+  T extends { id: string; device_id: string | null; table_label: string | null },
+>(rows: readonly T[]): T[] {
+  if (rows.length <= 2) return [...rows];
+
+  const buckets = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = row.device_id ?? row.table_label ?? row.id;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(key, bucket);
+    }
+    bucket.push(row);
+  }
+
+  if (buckets.size <= 1) return [...rows];
+
+  const lists = [...buckets.values()];
+  const result: T[] = [];
+  for (let round = 0; result.length < rows.length; round++) {
+    for (const bucket of lists) {
+      if (round < bucket.length) {
+        result.push(bucket[round]!);
+      }
+    }
+  }
+  return result;
+}
+
+function queryPlaylistRows(db: DB, where: string, orderBy: string, limit: number): Row[] {
+  return db
+    .prepare(
+      `SELECT m.id, m.kind, m.caption, m.is_featured, m.pinned_at, m.device_id,
+              t.label AS table_label, m.raw_key, m.web_key, m.thumb_key
+         FROM media m
+         LEFT JOIN seating_tables t ON t.id = m.seating_table_id
+        WHERE ${where}
+        ORDER BY ${orderBy}
+        LIMIT ?`,
+    )
+    .all(limit) as Row[];
 }
 
 /**
@@ -73,26 +124,30 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
     const skip = state.touch(screen, current, now());
     clearPinIfShown(current);
 
-    const pinned = db
-      .prepare(
-        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key, thumb_key FROM media
-          WHERE status = 'approved' AND pinned_at IS NOT NULL ORDER BY pinned_at ASC, id ASC LIMIT ?`,
-      )
-      .all(MAX_FEATURED_ITEMS) as Row[];
-    const guest = db
-      .prepare(
-        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key, thumb_key FROM media
-          WHERE status = 'approved' AND is_featured = 0 AND pinned_at IS NULL
-          ORDER BY approved_at DESC, id DESC LIMIT ?`,
-      )
-      .all(MAX_GUEST_ITEMS) as Row[];
+    const pinned = queryPlaylistRows(
+      db,
+      "m.status = 'approved' AND m.pinned_at IS NOT NULL",
+      'm.pinned_at ASC, m.id ASC',
+      MAX_FEATURED_ITEMS,
+    );
+    const guest = interleaveGuestRows(
+      queryPlaylistRows(
+        db,
+        "m.status = 'approved' AND m.is_featured = 0 AND m.pinned_at IS NULL",
+        'm.approved_at DESC, m.id DESC',
+        MAX_GUEST_ITEMS,
+      ),
+    );
     // Featured media keeps a stable order (oldest first) so the loop is predictable.
-    const featured = db
-      .prepare(
-        `SELECT id, kind, caption, is_featured, pinned_at, raw_key, web_key, thumb_key FROM media
-          WHERE status = 'approved' AND is_featured = 1 AND pinned_at IS NULL ORDER BY created_at ASC, id ASC LIMIT ?`,
-      )
-      .all(MAX_FEATURED_ITEMS) as Row[];
+    const featured = queryPlaylistRows(
+      db,
+      "m.status = 'approved' AND m.is_featured = 1 AND m.pinned_at IS NULL",
+      'm.created_at ASC, m.id ASC',
+      MAX_FEATURED_ITEMS,
+    );
+    const { n: totalGuestCount } = db
+      .prepare("SELECT COUNT(*) AS n FROM media WHERE status = 'approved' AND is_featured = 0")
+      .get() as { n: number };
 
     const publicEndpoint = publicStoragePort ? publicEndpointFromRequest(c, publicStoragePort) : undefined;
     const items: DisplayItem[] = await Promise.all(
@@ -103,6 +158,7 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
         posterUrl: r.thumb_key ? await storage.presignGet(r.thumb_key, undefined, publicEndpoint) : null,
         caption: r.caption,
         featured: r.is_featured === 1,
+        tableLabel: r.is_featured === 1 ? null : r.table_label,
         pinned: r.pinned_at !== null,
       })),
     );
@@ -113,6 +169,7 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
       photoSeconds: settings.photoSeconds,
       featuredEveryN: settings.featuredEveryN,
       skip,
+      totalGuestCount,
     });
   });
 

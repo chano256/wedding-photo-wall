@@ -51,6 +51,9 @@ const schema = z.object({
 
   PRESIGN_PUT_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   PRESIGN_GET_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(21600),
+  /** Per-device guest upload cap and rolling window. */
+  UPLOAD_MAX_PER_DEVICE: z.coerce.number().int().min(1).max(100).default(4),
+  UPLOAD_WINDOW_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
 
   /** Trust Cloudflare / reverse-proxy headers for per-IP rate limiting in production. */
   TRUST_PROXY: bool('false'),

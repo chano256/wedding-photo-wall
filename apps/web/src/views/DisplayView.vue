@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { DisplayItem, DisplayPlaylist } from '@wedding/shared';
+import type { CollageSlide } from '../lib/display-collage';
 import { DisplayPlayer } from '../lib/display-player';
 import { createRequest } from '../lib/http';
 
@@ -13,6 +14,8 @@ const offset = Math.max(0, (Number.parseInt(screen, 10) || 1) - 1);
 
 const request = createRequest((...args) => fetch(...args));
 const item = ref<DisplayItem | null>(null);
+const collage = ref<CollageSlide | null>(null);
+const collageSeq = ref(0);
 const online = ref(true);
 const video = ref<HTMLVideoElement | null>(null);
 
@@ -33,6 +36,10 @@ const player = new DisplayPlayer(
         `/api/display/playlist?screen=${encodeURIComponent(name)}${current ? `&current=${current}` : ''}`,
       ),
     onShow: (next) => (item.value = next),
+    onCollage: (next) => {
+      if (next) collageSeq.value += 1;
+      collage.value = next;
+    },
     report: (name, id) => {
       void fetch(`/api/display/now?screen=${encodeURIComponent(name)}${id ? `&current=${id}` : ''}`).catch(() => undefined);
     },
@@ -89,58 +96,166 @@ function startVideo(event: Event) {
 
 <template>
   <main class="relative h-full w-full cursor-none overflow-hidden bg-stage text-white">
-    <Transition name="fade" mode="out-in">
-      <img
-        v-if="item && item.kind === 'photo'"
-        :key="item.id"
-        :src="item.url"
-        alt=""
-        class="h-full w-full object-contain"
-        @error="player.itemFailed()"
-      />
-      <video
+    <Transition name="crossfade">
+      <section
+        v-if="collage"
+        :key="`collage-${collageSeq}`"
+        class="absolute inset-0 flex flex-col justify-between bg-gradient-to-br from-slate-950 via-stone-950 to-slate-900 p-8 sm:p-10"
+      >
+        <header class="flex items-baseline justify-between gap-4 border-b border-white/10 pb-4">
+          <h2 class="font-serif text-3xl font-semibold tracking-tight text-amber-50 sm:text-4xl">
+            Moments from Tonight
+          </h2>
+          <p class="text-lg font-medium text-white/75 sm:text-xl">
+            {{ collage.totalMoments }} {{ collage.totalMoments === 1 ? 'memory' : 'memories' }} shared
+          </p>
+        </header>
+
+        <div
+          class="my-auto grid flex-1 items-center gap-6 py-6"
+          :class="collage.cards.length <= 6 ? 'grid-cols-3' : 'grid-cols-4'"
+        >
+          <figure
+            v-for="card in collage.cards"
+            :key="card.item.id"
+            class="polaroid-in mx-auto flex w-full max-w-[22rem] flex-col rounded-sm bg-white p-2.5 pb-6 text-stone-800 shadow-2xl"
+            :style="{
+              '--card-rotate': `${card.rotateDeg}deg`,
+              '--card-offset-y': `${card.offsetY}px`,
+              animationDelay: `${card.delayMs}ms`,
+            }"
+          >
+            <div class="aspect-[4/3] w-full overflow-hidden bg-stone-200">
+              <img :src="card.item.url" alt="" class="h-full w-full object-cover" />
+            </div>
+            <figcaption class="mt-2 truncate text-center text-sm font-medium text-stone-600">
+              {{ card.item.tableLabel || card.item.caption || 'Wedding Wall' }}
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <div
+        v-else-if="item && item.kind === 'photo'"
+        :key="`photo-${item.id}`"
+        class="absolute inset-0 overflow-hidden bg-stage"
+      >
+        <img
+          :src="item.url"
+          alt=""
+          aria-hidden="true"
+          class="absolute inset-0 h-full w-full scale-110 object-cover opacity-45 blur-2xl brightness-75"
+        />
+        <img
+          :src="item.url"
+          alt=""
+          class="ken-burns relative z-10 h-full w-full object-contain drop-shadow-2xl"
+          @error="player.itemFailed()"
+        />
+      </div>
+
+      <div
         v-else-if="item && item.kind === 'video'"
-        :key="item.id"
-        ref="video"
-        :src="item.url"
-        :poster="item.posterUrl ?? undefined"
-        class="h-full w-full object-contain"
-        autoplay
-        muted
-        playsinline
-        preload="auto"
-        @loadeddata="startVideo"
-        @ended="player.itemEnded()"
-        @error="player.itemFailed()"
-      />
-      <div v-else key="empty" class="flex h-full items-center justify-center">
+        :key="`video-${item.id}`"
+        class="absolute inset-0 flex items-center justify-center bg-stage"
+      >
+        <video
+          ref="video"
+          :src="item.url"
+          :poster="item.posterUrl ?? undefined"
+          class="h-full w-full object-contain"
+          autoplay
+          muted
+          playsinline
+          preload="auto"
+          @loadeddata="startVideo"
+          @ended="player.itemEnded()"
+          @error="player.itemFailed()"
+        />
+      </div>
+
+      <div v-else key="empty" class="absolute inset-0 flex items-center justify-center bg-stage">
         <p class="text-3xl text-white/70">Waiting for the first photo</p>
       </div>
     </Transition>
 
-    <p
-      v-if="item?.caption"
-      class="absolute inset-x-0 bottom-0 bg-black/50 px-8 py-4 text-center text-3xl"
+    <div
+      v-if="!collage && item && (item.tableLabel || item.caption)"
+      class="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center px-6"
     >
-      {{ item.caption }}
-    </p>
+      <div
+        class="inline-flex max-w-4xl flex-wrap items-center justify-center gap-3 rounded-2xl border border-white/15 bg-black/55 px-6 py-3 text-center shadow-xl backdrop-blur-md"
+      >
+        <span
+          v-if="item.tableLabel"
+          class="rounded-full bg-white/15 px-3 py-0.5 text-lg font-semibold tracking-wide text-amber-100"
+        >
+          {{ item.tableLabel }}
+        </span>
+        <p v-if="item.caption" class="text-2xl font-medium text-white sm:text-3xl">
+          {{ item.caption }}
+        </p>
+      </div>
+    </div>
 
     <!-- Tiny and dim on purpose: the helper can see the connection dropped, guests barely notice. -->
     <span
       v-if="!online"
-      class="absolute right-3 top-3 h-3 w-3 rounded-full bg-amber-400/80"
+      class="absolute right-3 top-3 z-30 h-3 w-3 rounded-full bg-amber-400/80"
       title="Offline: still showing saved photos"
     />
   </main>
 </template>
 
 <style scoped>
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.4s ease;
+.crossfade-enter-active,
+.crossfade-leave-active {
+  transition: opacity 0.85s ease-in-out;
 }
-.fade-enter-from,
-.fade-leave-to {
+.crossfade-enter-from,
+.crossfade-leave-to {
   opacity: 0;
+}
+
+.ken-burns {
+  animation: ken-burns 12s ease-out forwards;
+}
+
+.polaroid-in {
+  transform: translateY(var(--card-offset-y, 0px)) rotate(var(--card-rotate, 0deg));
+  animation: polaroid-pop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ken-burns {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.045);
+  }
+}
+
+@keyframes polaroid-pop {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--card-offset-y, 0px) + 18px))
+      rotate(var(--card-rotate, 0deg))
+      scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(var(--card-offset-y, 0px)) rotate(var(--card-rotate, 0deg)) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crossfade-enter-active,
+  .crossfade-leave-active {
+    transition: opacity 0.2s ease;
+  }
+  .ken-burns,
+  .polaroid-in {
+    animation: none;
+  }
 }
 </style>

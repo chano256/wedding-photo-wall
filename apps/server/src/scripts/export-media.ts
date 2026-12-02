@@ -69,6 +69,7 @@ async function main() {
     console.log(`  skipped       : ${result.skippedFiles} existing file(s)`);
     console.log(`  manifest json : ${result.manifestJsonPath}`);
     console.log(`  manifest csv  : ${result.manifestCsvPath}`);
+    console.log(`  gallery html  : ${result.galleryHtmlPath}`);
     if (result.dbPath) {
       console.log(`  database copy : ${result.dbPath}`);
     }

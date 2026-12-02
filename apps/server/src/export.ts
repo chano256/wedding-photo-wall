@@ -66,6 +66,7 @@ export interface ExportResult {
   dbPath: string | null;
   manifestJsonPath: string;
   manifestCsvPath: string;
+  galleryHtmlPath: string;
   entries: ExportManifestEntry[];
 }
 
@@ -265,6 +266,422 @@ function queryExportRows(db: DB, filter: ExportStatusFilter): MediaExportRow[] {
   return statuses ? stmt.all(...statuses) : stmt.all();
 }
 
+function safeJsonForHtml(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function toPosixRel(rel: string | null): string | null {
+  return rel ? rel.replace(/\\/g, '/') : null;
+}
+
+function buildKeepsakeGalleryHtml(entries: ExportManifestEntry[], exportedAt: string): string {
+  const payload = entries
+    .filter((entry) => entry.localRawPath || entry.localWebPath || entry.localThumbPath)
+    .map((entry) => ({
+      id: entry.id,
+      kind: entry.kind,
+      status: entry.status,
+      isFeatured: entry.isFeatured,
+      caption: entry.caption,
+      table: entry.tableLabel ?? entry.tableCode ?? (entry.isFeatured ? 'Featured' : 'Unassigned'),
+      createdAt: entry.createdAt,
+      rawPath: toPosixRel(entry.localRawPath),
+      webPath: toPosixRel(entry.localWebPath),
+      thumbPath: toPosixRel(entry.localThumbPath),
+    }));
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wedding Keepsake Gallery</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f3ee;
+      --card: #ffffff;
+      --ink: #1f1b18;
+      --muted: #645a50;
+      --line: #ded7cd;
+      --accent: #0e7c86;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(246, 243, 238, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--line);
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h1 {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.5rem;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    input, select, button {
+      font: inherit;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink);
+    }
+    button { cursor: pointer; }
+    button.active {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    main {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 16px;
+    }
+    .tile {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      text-align: left;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .tile:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+    }
+    .thumb {
+      position: relative;
+      aspect-ratio: 4 / 3;
+      width: 100%;
+      background: #141414;
+      overflow: hidden;
+    }
+    .thumb img, .thumb video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .badge {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: rgba(0, 0, 0, 0.72);
+      color: #ffffff;
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .tile-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .tile-table {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .tile-caption {
+      font-size: 0.85rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 48px 16px;
+    }
+    .lightbox[hidden] { display: none; }
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(12, 12, 16, 0.94);
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 24px;
+    }
+    .lightbox-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+    }
+    .lightbox-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+    }
+    .lightbox-stage img, .lightbox-stage video {
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: 8px;
+    }
+    .lightbox-btn {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .lightbox-footer {
+      padding-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.95rem;
+    }
+    .lightbox-footer a { color: #7dd3fc; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Wedding Keepsake Gallery</h1>
+      <div class="meta" id="summary">Exported ${exportedAt}</div>
+    </div>
+    <div class="controls">
+      <select id="tableFilter" aria-label="Filter by table"></select>
+      <button type="button" data-kind="all" class="active">All</button>
+      <button type="button" data-kind="photo">Photos</button>
+      <button type="button" data-kind="video">Videos</button>
+      <input id="searchBox" type="search" placeholder="Search caption or table...">
+    </div>
+  </header>
+
+  <main>
+    <div class="grid" id="grid"></div>
+    <p class="empty" id="empty" hidden>No matching memories found.</p>
+  </main>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <div class="lightbox-top">
+      <div id="lbTitle"></div>
+      <div class="controls">
+        <button type="button" class="lightbox-btn" id="lbPrev">Prev</button>
+        <button type="button" class="lightbox-btn" id="lbNext">Next</button>
+        <button type="button" class="lightbox-btn" id="lbClose">Close</button>
+      </div>
+    </div>
+    <div class="lightbox-stage" id="lbStage"></div>
+    <div class="lightbox-footer">
+      <span id="lbCaption"></span>
+      <a id="lbDownload" target="_blank" rel="noopener">Open original file</a>
+    </div>
+  </div>
+
+  <script id="gallery-data" type="application/json">${safeJsonForHtml(payload)}</script>
+  <script>
+    (() => {
+      const allItems = JSON.parse(document.getElementById('gallery-data').textContent || '[]');
+      const grid = document.getElementById('grid');
+      const empty = document.getElementById('empty');
+      const summary = document.getElementById('summary');
+      const tableFilter = document.getElementById('tableFilter');
+      const searchBox = document.getElementById('searchBox');
+      const kindButtons = [...document.querySelectorAll('button[data-kind]')];
+
+      const tables = [...new Set(allItems.map((i) => i.table))].sort((a, b) => a.localeCompare(b));
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'All tables (' + allItems.length + ')';
+      tableFilter.appendChild(allOpt);
+      for (const name of tables) {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        tableFilter.appendChild(opt);
+      }
+
+      let activeKind = 'all';
+      let visible = allItems;
+      let activeIndex = -1;
+
+      function applyFilters() {
+        const tableVal = tableFilter.value;
+        const query = searchBox.value.trim().toLowerCase();
+        visible = allItems.filter((item) => {
+          if (activeKind !== 'all' && item.kind !== activeKind) return false;
+          if (tableVal && item.table !== tableVal) return false;
+          if (query) {
+            const hay = (item.table + ' ' + (item.caption || '')).toLowerCase();
+            if (!hay.includes(query)) return false;
+          }
+          return true;
+        });
+        summary.textContent = visible.length + ' of ' + allItems.length + ' memories';
+        renderGrid();
+      }
+
+      function renderGrid() {
+        grid.textContent = '';
+        empty.hidden = visible.length > 0;
+        visible.forEach((item, index) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'tile';
+          btn.addEventListener('click', () => openLightbox(index));
+
+          const thumb = document.createElement('div');
+          thumb.className = 'thumb';
+          if (item.kind === 'photo') {
+            const img = document.createElement('img');
+            img.loading = 'lazy';
+            img.src = item.thumbPath || item.rawPath;
+            img.alt = item.caption || item.table;
+            thumb.appendChild(img);
+          } else {
+            if (item.thumbPath) {
+              const img = document.createElement('img');
+              img.loading = 'lazy';
+              img.src = item.thumbPath;
+              img.alt = item.caption || item.table;
+              thumb.appendChild(img);
+            } else {
+              const vid = document.createElement('video');
+              vid.preload = 'metadata';
+              vid.muted = true;
+              vid.src = item.webPath || item.rawPath;
+              thumb.appendChild(vid);
+            }
+            const badge = document.createElement('span');
+            badge.className = 'badge';
+            badge.textContent = 'Video';
+            thumb.appendChild(badge);
+          }
+          btn.appendChild(thumb);
+
+          const body = document.createElement('div');
+          body.className = 'tile-body';
+          const tbl = document.createElement('span');
+          tbl.className = 'tile-table';
+          tbl.textContent = item.table;
+          body.appendChild(tbl);
+
+          if (item.caption) {
+            const cap = document.createElement('span');
+            cap.className = 'tile-caption';
+            cap.textContent = item.caption;
+            body.appendChild(cap);
+          }
+          btn.appendChild(body);
+          grid.appendChild(btn);
+        });
+      }
+
+      const lightbox = document.getElementById('lightbox');
+      const lbStage = document.getElementById('lbStage');
+      const lbTitle = document.getElementById('lbTitle');
+      const lbCaption = document.getElementById('lbCaption');
+      const lbDownload = document.getElementById('lbDownload');
+
+      function openLightbox(index) {
+        if (visible.length === 0) return;
+        activeIndex = (index + visible.length) % visible.length;
+        const item = visible[activeIndex];
+        lbStage.textContent = '';
+        if (item.kind === 'photo') {
+          const img = document.createElement('img');
+          img.src = item.rawPath || item.thumbPath;
+          img.alt = item.caption || item.table;
+          lbStage.appendChild(img);
+        } else {
+          const vid = document.createElement('video');
+          vid.src = item.webPath || item.rawPath;
+          vid.controls = true;
+          vid.autoplay = true;
+          vid.playsInline = true;
+          if (item.thumbPath) vid.poster = item.thumbPath;
+          lbStage.appendChild(vid);
+        }
+        lbTitle.textContent = item.table + ' · ' + new Date(item.createdAt).toLocaleString();
+        lbCaption.textContent = item.caption || '';
+        const original = item.rawPath || item.webPath;
+        lbDownload.href = original || '#';
+        lbDownload.hidden = !original;
+        lightbox.hidden = false;
+      }
+
+      function closeLightbox() {
+        lightbox.hidden = true;
+        lbStage.textContent = '';
+      }
+
+      kindButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeKind = btn.getAttribute('data-kind') || 'all';
+          kindButtons.forEach((b) => b.classList.toggle('active', b === btn));
+          applyFilters();
+        });
+      });
+      tableFilter.addEventListener('change', applyFilters);
+      searchBox.addEventListener('input', applyFilters);
+      document.getElementById('lbClose').addEventListener('click', closeLightbox);
+      document.getElementById('lbPrev').addEventListener('click', () => openLightbox(activeIndex - 1));
+      document.getElementById('lbNext').addEventListener('click', () => openLightbox(activeIndex + 1));
+      document.addEventListener('keydown', (e) => {
+        if (lightbox.hidden) return;
+        if (e.key === 'Escape') closeLightbox();
+        else if (e.key === 'ArrowLeft') openLightbox(activeIndex - 1);
+        else if (e.key === 'ArrowRight') openLightbox(activeIndex + 1);
+      });
+
+      applyFilters();
+    })();
+  </script>
+</body>
+</html>
+`;
+}
+
 function isMissingKeyError(error: unknown, msg: string): boolean {
   const name = error instanceof Error ? error.name : '';
   return (
@@ -376,13 +793,15 @@ export async function exportMedia(opts: ExportOptions): Promise<ExportResult> {
     dbPath = targetDb;
   }
 
+  const exportedAt = new Date().toISOString();
   const manifestJsonPath = join(opts.outDir, 'manifest.json');
   const manifestCsvPath = join(opts.outDir, 'manifest.csv');
+  const galleryHtmlPath = join(opts.outDir, 'index.html');
   await writeFileAtomic(
     manifestJsonPath,
     `${JSON.stringify(
       {
-        exportedAt: new Date().toISOString(),
+        exportedAt,
         statusFilter,
         totalRows: rows.length,
         entries,
@@ -392,6 +811,7 @@ export async function exportMedia(opts: ExportOptions): Promise<ExportResult> {
     )}\n`,
   );
   await writeFileAtomic(manifestCsvPath, buildManifestCsv(entries));
+  await writeFileAtomic(galleryHtmlPath, buildKeepsakeGalleryHtml(entries, exportedAt));
 
   opts.log?.info(
     {
@@ -416,6 +836,7 @@ export async function exportMedia(opts: ExportOptions): Promise<ExportResult> {
     dbPath,
     manifestJsonPath,
     manifestCsvPath,
+    galleryHtmlPath,
     entries,
   };
 }

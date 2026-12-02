@@ -93,7 +93,17 @@ describe('loadConfig', () => {
     expect(c.S3_ACCESS_KEY).toBe('rustfsadmin');
     expect(c.S3_SECRET_KEY).toBe('rustfsadmin');
     expect(c.S3_AUTO_CREATE_BUCKET).toBe(true);
+    expect(c.UPLOAD_MAX_PER_DEVICE).toBe(4);
+    expect(c.UPLOAD_WINDOW_MINUTES).toBe(10);
     expect(c.BACKUP_INTERVAL_MINUTES).toBe(5);
     expect(parsed.ADMIN_PASSCODE?.length ?? 0).toBeGreaterThanOrEqual(12);
+  });
+
+  it('validates UPLOAD_MAX_PER_DEVICE and UPLOAD_WINDOW_MINUTES bounds', () => {
+    const custom = loadConfig({ ...required, UPLOAD_MAX_PER_DEVICE: '6', UPLOAD_WINDOW_MINUTES: '15' });
+    expect(custom.UPLOAD_MAX_PER_DEVICE).toBe(6);
+    expect(custom.UPLOAD_WINDOW_MINUTES).toBe(15);
+    expect(() => loadConfig({ ...required, UPLOAD_MAX_PER_DEVICE: '0' })).toThrow(/UPLOAD_MAX_PER_DEVICE/);
+    expect(() => loadConfig({ ...required, UPLOAD_WINDOW_MINUTES: '90' })).toThrow(/UPLOAD_WINDOW_MINUTES/);
   });
 });

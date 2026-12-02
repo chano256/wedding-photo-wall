@@ -199,6 +199,13 @@ describe('exportMedia', () => {
         path.join('originals', 'unassigned', `20261202-180532_${f.pendingFeatured.id}.jpg`),
       );
 
+      // Verify offline keepsake gallery (index.html)
+      expect(result.galleryHtmlPath).toBe(path.join(outDir, 'index.html'));
+      const galleryHtml = await fs.readFile(result.galleryHtmlPath, 'utf8');
+      expect(galleryHtml).toContain('Wedding Keepsake Gallery');
+      expect(galleryHtml).toContain(path.join('originals', f.table1.code, `20261202-180530_${f.approvedPhoto.id}.jpg`).replace(/\\/g, '/'));
+      expect(galleryHtml).not.toContain('</script><');
+
       // Verify manifest.json
       const manifestRaw = await fs.readFile(result.manifestJsonPath, 'utf8');
       const manifest = JSON.parse(manifestRaw) as { totalRows: number; entries: Array<{ id: string }> };

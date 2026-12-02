@@ -11,12 +11,13 @@ import { adminRoutes } from './routes/admin';
 import { displayRoutes } from './routes/display';
 import { healthRoutes } from './routes/health';
 import { tableRoutes } from './routes/tables';
-import { uploadRoutes, type UploadOptions } from './routes/uploads';
+import { DEFAULT_UPLOAD_LIMITS, uploadRoutes, type UploadLimits, type UploadOptions } from './routes/uploads';
 import type { ErrorReporter } from './sentry';
 import type { Storage } from './storage';
 
 export interface AppDeps {
-  config: Pick<Config, 'WEB_DIST_DIR' | 'APP_VERSION'> & Partial<Pick<Config, 'TRUST_PROXY'>>;
+  config: Pick<Config, 'WEB_DIST_DIR' | 'APP_VERSION'> &
+    Partial<Pick<Config, 'TRUST_PROXY' | 'UPLOAD_MAX_PER_DEVICE' | 'UPLOAD_WINDOW_MINUTES'>>;
   db: DB;
   storage: Storage;
   logger: Logger;
@@ -77,9 +78,27 @@ export function createApp({
   const displayState = new DisplayState();
   app.route('/api/display', displayRoutes({ db, storage, state: displayState, now: clock, publicStoragePort }));
   app.route('/api/admin', adminRoutes({ db, storage, logger, admin, now: clock, publicStoragePort, displayState }));
+  const configuredLimits: UploadLimits = {
+    ...DEFAULT_UPLOAD_LIMITS,
+    perDevice: {
+      max: config.UPLOAD_MAX_PER_DEVICE ?? DEFAULT_UPLOAD_LIMITS.perDevice.max,
+      windowMs:
+        config.UPLOAD_WINDOW_MINUTES !== undefined
+          ? config.UPLOAD_WINDOW_MINUTES * 60_000
+          : DEFAULT_UPLOAD_LIMITS.perDevice.windowMs,
+    },
+  };
   app.route(
     '/api/uploads',
-    uploadRoutes({ db, storage, logger, publicStoragePort, trustProxy: config.TRUST_PROXY, ...uploads }),
+    uploadRoutes({
+      db,
+      storage,
+      logger,
+      publicStoragePort,
+      trustProxy: config.TRUST_PROXY,
+      limits: configuredLimits,
+      ...uploads,
+    }),
   );
 
   // Anything else under /api is a JSON 404 (never the SPA shell).

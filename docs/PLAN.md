@@ -187,7 +187,7 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 | 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | **Prep done** (rehearsal & freeze checklist in `DEPLOY.md`; live dry run pending) |
 | 11 | Buffer, runbook, role briefing | Everyone knows their job | **Prep done** (one-page day-of runbook in `RUNBOOK.md`; helper briefing pending) |
 
-### 12a. Pre-Deploy Polish Plan (Next — Ready to Implement)
+### 12a. Pre-Deploy Polish Plan — DONE
 
 Keep all core wedding-night guardrails intact (zero new npm packages, Hide-only moderation, no auto-approve, `apps/server/src/admin/config.ts` untouched, and no signed `ContentLength` change in `presignPut` unless requested):
 

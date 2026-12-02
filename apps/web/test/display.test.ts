@@ -1,5 +1,12 @@
 import type { DisplayItem, DisplayPlaylist } from '@wedding/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildCollageSlide,
+  COLLAGE_DURATION_MS,
+  COLLAGE_MIN_PHOTOS,
+  pickCollagePhotos,
+  type CollageSlide,
+} from '../src/lib/display-collage';
 import { DisplayPlayer, POLL_MS } from '../src/lib/display-player';
 import { initialSchedulerState, pickNext } from '../src/lib/display-scheduler';
 
@@ -350,5 +357,86 @@ describe('DisplayPlayer', () => {
     expect(t.online).toEqual([]); // stayed healthy throughout
     expect(t.shown).toContain('g3');
     t.player.stop();
+  });
+});
+
+describe('Polaroid stack collage', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('requires at least COLLAGE_MIN_PHOTOS photos and prefers guest photos first', () => {
+    const tooFew = Array.from({ length: COLLAGE_MIN_PHOTOS - 1 }, (_, i) => item(`p${i}`));
+    expect(pickCollagePhotos(tooFew)).toEqual([]);
+
+    const mixed = [
+      item('f1', true),
+      item('v1', false, 'video'),
+      ...Array.from({ length: 7 }, (_, i) => item(`g${i}`)),
+      item('f2', true),
+    ];
+    const picked = pickCollagePhotos(mixed, 8, 0);
+    expect(picked).toHaveLength(8);
+    expect(picked.some((p) => p.id === 'v1')).toBe(false);
+    expect(picked.slice(0, 7).map((p) => p.id)).toEqual(['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6']);
+    expect(picked[7]?.id).toBe('f1');
+
+    const slide = buildCollageSlide(mixed, 42, 0)!;
+    expect(slide.totalMoments).toBe(42);
+    expect(slide.cards).toHaveLength(8);
+  });
+
+  it('triggers every collageEveryN slides and cancels immediately on admin Next', async () => {
+    const photos = Array.from({ length: 6 }, (_, i) => item(`g${i}`));
+    let playlist: DisplayPlaylist = {
+      items: photos,
+      photoSeconds: 5,
+      featuredEveryN: 4,
+      skip: 0,
+      totalGuestCount: 18,
+    };
+    const collages: Array<CollageSlide | null> = [];
+    const shown: string[] = [];
+
+    const player = new DisplayPlayer(
+      '1',
+      {
+        fetchPlaylist: async () => playlist,
+        onShow: (next) => {
+          if (next) shown.push(next.id);
+        },
+        onCollage: (next) => collages.push(next),
+        onOnline: () => undefined,
+        preload: () => undefined,
+      },
+      0,
+      3,
+    );
+
+    await player.poll(); // slide 1 (g0)
+    await vi.advanceTimersByTimeAsync(5000); // slide 2 (g1)
+    await vi.advanceTimersByTimeAsync(5000); // slide 3 (g2) -> slidesSinceCollage === 3
+    expect(shown).toEqual(['g0', 'g1', 'g2']);
+    expect(collages).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(5000); // triggers collage!
+    expect(collages.at(-1)?.cards).toHaveLength(6);
+    expect(collages.at(-1)?.totalMoments).toBe(18);
+
+    // Ends cleanly after COLLAGE_DURATION_MS if not interrupted
+    await vi.advanceTimersByTimeAsync(COLLAGE_DURATION_MS);
+    expect(collages.at(-1)).toBeNull();
+    expect(shown.at(-1)).toBe('g3');
+
+    // Trigger another collage after 3 more slides (g3, g4, g5)
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(collages.at(-1)).not.toBeNull();
+
+    // Admin clicks Next -> immediately clears collage and advances
+    playlist = { ...playlist, skip: 1 };
+    await player.poll();
+    expect(collages.at(-1)).toBeNull();
+    player.stop();
   });
 });

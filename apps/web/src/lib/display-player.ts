@@ -1,4 +1,10 @@
 import { LIMITS, type DisplayItem, type DisplayPlaylist } from '@wedding/shared';
+import {
+  buildCollageSlide,
+  COLLAGE_DURATION_MS,
+  COLLAGE_EVERY_N,
+  type CollageSlide,
+} from './display-collage';
 import { initialSchedulerState, pickNext, type SchedulerState } from './display-scheduler';
 
 export const POLL_MS = 5000;
@@ -15,6 +21,8 @@ export interface DisplayPlayerDeps {
   fetchPlaylist(screen: string, current: string | null): Promise<DisplayPlaylist>;
   /** Show this item (null: nothing to show yet). */
   onShow(item: DisplayItem | null): void;
+  /** Optional hook to render a periodic photo stack collage. */
+  onCollage?(collage: CollageSlide | null): void;
   onOnline(online: boolean): void;
   /** Tell the server what is on screen right now (best effort; failures are ignored). */
   report?(screen: string, current: string | null): void;
@@ -30,6 +38,9 @@ export class DisplayPlayer {
   private playlist: DisplayPlaylist | null = null;
   private state: SchedulerState = initialSchedulerState();
   private current: DisplayItem | null = null;
+  private activeCollage: CollageSlide | null = null;
+  private slidesSinceCollage = 0;
+  private collageRound = 0;
   private lastSkip: number | null = null;
   private failures = 0;
   private online = true;
@@ -43,6 +54,7 @@ export class DisplayPlayer {
     private readonly screen: string,
     private readonly deps: DisplayPlayerDeps,
     private readonly offset = 0,
+    private readonly collageEveryN = COLLAGE_EVERY_N,
   ) {}
 
   start() {
@@ -78,13 +90,25 @@ export class DisplayPlayer {
 
       const skipped = this.lastSkip !== null && playlist.skip !== this.lastSkip;
       this.lastSkip = playlist.skip;
-      const stillThere = this.current !== null && playlist.items.some((i) => i.id === this.current!.id);
 
-      if (skipped || this.current === null || !stillThere) {
-        // Next was pressed, nothing is showing yet, or the photo on screen was hidden: move on now.
-        this.advance();
+      if (this.activeCollage) {
+        const playlistIds = new Set(playlist.items.map((i) => i.id));
+        const collageBroken = this.activeCollage.cards.some((c) => !playlistIds.has(c.item.id));
+        const hasNewPin = playlist.items.some((i) => i.pinned && !this.state.playedPins.has(i.id));
+        if (skipped || collageBroken || hasNewPin) {
+          this.advance();
+        } else {
+          this.preloadUpcoming();
+        }
       } else {
-        this.preloadUpcoming();
+        const stillThere = this.current !== null && playlist.items.some((i) => i.id === this.current!.id);
+
+        if (skipped || this.current === null || !stillThere) {
+          // Next was pressed, nothing is showing yet, or the photo on screen was hidden: move on now.
+          this.advance();
+        } else {
+          this.preloadUpcoming();
+        }
       }
     } catch {
       this.failures += 1;
@@ -98,6 +122,36 @@ export class DisplayPlayer {
   private advance() {
     clearTimeout(this.itemTimer);
     const playlist = this.playlist;
+    const hasPendingPin =
+      playlist?.items.some((i) => i.pinned && !this.state.playedPins.has(i.id)) ?? false;
+
+    if (
+      playlist &&
+      this.deps.onCollage &&
+      !this.activeCollage &&
+      this.collageEveryN > 0 &&
+      this.slidesSinceCollage >= this.collageEveryN &&
+      !hasPendingPin
+    ) {
+      const totalMoments =
+        playlist.totalGuestCount ?? playlist.items.filter((i) => !i.featured).length;
+      const collage = buildCollageSlide(playlist.items, totalMoments, this.collageRound);
+      if (collage) {
+        this.activeCollage = collage;
+        this.slidesSinceCollage = 0;
+        this.collageRound += 1;
+        this.deps.onCollage(collage);
+        this.preloadUpcoming();
+        this.itemTimer = setTimeout(() => this.advance(), COLLAGE_DURATION_MS);
+        return;
+      }
+    }
+
+    if (this.activeCollage) {
+      this.activeCollage = null;
+      this.deps.onCollage?.(null);
+    }
+
     let picked = playlist ? pickNext(playlist.items, this.state, playlist.featuredEveryN) : null;
     if (picked && this.first) {
       for (let i = 0; i < this.offset; i++) {
@@ -113,6 +167,9 @@ export class DisplayPlayer {
     this.first = false;
     this.state = picked.state;
     this.current = picked.item;
+    if (!picked.item.pinned) {
+      this.slidesSinceCollage += 1;
+    }
     this.deps.onShow(picked.item);
     this.deps.report?.(this.screen, picked.item.id);
     this.preloadUpcoming();

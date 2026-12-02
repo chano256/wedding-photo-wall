@@ -241,8 +241,8 @@ describe('POST /api/uploads/init', () => {
       expect((await trusted.post('/api/uploads/init', trusted.photoInit, undefined, { 'x-forwarded-for': '203.0.113.9' })).status).toBe(201);
     });
 
-    it('uses a fair 10-per-10-min default per-device limit while allowing 200+ on shared venue Wi-Fi', () => {
-      expect(DEFAULT_UPLOAD_LIMITS.perDevice).toEqual({ max: 10, windowMs: 10 * 60_000 });
+    it('uses a fair 4-per-10-min default per-device limit while allowing 200+ on shared venue Wi-Fi', () => {
+      expect(DEFAULT_UPLOAD_LIMITS.perDevice).toEqual({ max: 4, windowMs: 10 * 60_000 });
       expect(DEFAULT_UPLOAD_LIMITS.perIp?.max).toBeGreaterThanOrEqual(200);
       expect(DEFAULT_UPLOAD_LIMITS.global.max).toBeGreaterThanOrEqual(200);
     });

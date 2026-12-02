@@ -1,6 +1,20 @@
-# Handoff: All repo code & docs complete (Phases 1–11 prep); local iPhone E2E verification, R2/Droplet deploy & venue rehearsal next
+# Handoff: Pre-deploy polish complete + real iPhone E2E verified; R2/Droplet deploy & venue rehearsal next
 
-See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review):** one README (e2e docs merged in); **Hide-only**: Reject/Delete/Delete-all removed from API, UI, shared schema and tests (Hide works from pending and approved, Approve from pending and hidden; nothing is deleted, files stay in storage; the `rejected` status remains only for uploads that fail server verification). The e2e admin section was rewritten for this but **not re-run** (needs Chromium/Pillow/ffmpeg). **Docker & RustFS verified:** `docker compose up -d --build` runs `storage` (`rustfs/rustfs:latest`) and `app` (healthy on `:3000`), and `pnpm storage:smoke` passes (CORS preflight and real PUT `Access-Control-Allow-Origin: *` both `PASS`). **Not done yet:** real-phone tests on LAN and the full `tools/e2e` Chromium run. **CI added (`.github/workflows/ci.yml`, never run yet: first push will show whether the `e2e` and `docker-build` jobs need tweaks).** The display must work on several screens (Phase 4). Older paragraphs below that mention Reject/Delete describe the previous behaviour.
+See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review):** one README (e2e docs merged in); **Hide-only**: Reject/Delete/Delete-all removed from API, UI, shared schema and tests (Hide works from pending and approved, Approve from pending and hidden; nothing is deleted, files stay in storage; the `rejected` status remains only for uploads that fail server verification). The e2e admin section was rewritten for this but **not re-run** (needs Chromium/Pillow/ffmpeg). **Docker & RustFS + real iPhone verified:** `docker-compose.yml` + `docker-compose.dev.yml` runs `storage` (`rustfs/rustfs:latest`) and `app` (healthy on `:3000`), and real-iPhone LAN upload -> `/admin` approve -> `/display` playback is verified. **CI added (`.github/workflows/ci.yml`, never run yet: first push will show whether the `e2e` and `docker-build` jobs need tweaks).** Older paragraphs below that mention Reject/Delete describe the previous behaviour.
+
+## Pre-Deploy Polish (Section 12a): DONE
+- **Fairer upload cap (`apps/server/src/config.ts`, `apps/server/src/routes/uploads.ts`, `apps/server/src/app.ts`):**
+  - Default per-device cap lowered to **4 uploads per 10 minutes** (`UPLOAD_MAX_PER_DEVICE=4`, `UPLOAD_WINDOW_MINUTES=10`, no lifetime device cap). CI `e2e` overrides `UPLOAD_MAX_PER_DEVICE=20`.
+- **Fair guest playback interleaving & metadata (`packages/shared/src/api.ts`, `apps/server/src/routes/display.ts`):**
+  - `interleaveGuestRows` round-robins approved guest uploads across distinct `device_id` / `table_label` buckets while preserving `featuredEveryN` interleaving, adding `tableLabel` on `DisplayItem` and `totalGuestCount` on `DisplayPlaylist`.
+- **Cinematic `/display` & Polaroid photo stack (`apps/web/src/lib/display-collage.ts`, `apps/web/src/lib/display-player.ts`, `apps/web/src/views/DisplayView.vue`):**
+  - Overlapping cross-fade (zero black dip), blurred ambient backdrop behind portrait photos, gentle Ken Burns slow zoom, glassmorphic `tableLabel` + caption pill, and a 10-second Polaroid stack collage of 6–8 cached photos every 20 slides (`COLLAGE_EVERY_N = 20`) with a *"memories shared"* counter.
+- **Offline keepsake gallery (`apps/server/src/export.ts`, `apps/server/src/scripts/export-media.ts`):**
+  - `exportMedia` now writes a self-contained offline `index.html` (`galleryHtmlPath`) alongside `originals/`, `manifest.json`, `manifest.csv`, and `wedding.db`, featuring table/kind filters, search, and a keyboard-navigable lightbox.
+- **Verified (351 total tests passing across workspace + k6 load pass):**
+  - `pnpm check` -> passed (`packages/shared`: 12 tests, `apps/server`: 245 tests across 24 files, `apps/web`: 94 tests across 7 files; typecheck + builds green).
+  - `pnpm test:load` -> `801/801` checks passed, `0.00%` failed HTTP requests (`0/1,735`), `upload_e2e_ms` p95 `73.04 ms`, `playlist_update_ms` p95 `24.09 ms`, Server RSS peak `179.4 MB`.
+  - `git diff -- apps/server/src/admin/config.ts` -> empty (untouched).
 
 ## Phases 10–11 & Repo Cleanup: PREP DONE
 - **Simplified env & Docker Compose:**

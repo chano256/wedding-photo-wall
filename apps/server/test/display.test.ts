@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AdminConfig } from '../src/admin/config';
 import { createApp } from '../src/app';
 import { SCREEN_ACTIVE_MS } from '../src/display-state';
+import { interleaveGuestRows } from '../src/routes/display';
 import { newMediaId } from '../src/ids';
 import { createLogger } from '../src/logger';
 import { seedTables } from '../src/tables';
@@ -235,5 +236,44 @@ describe('admin view of the screens', () => {
     expect((await t.playlist('?screen=<script>&current=nope')).res.status).toBe(200);
     const body = (await (await t.admin('GET', '/api/admin/display', cookie)).json()) as AdminDisplayState;
     expect(body.screens).toMatchObject([{ screen: '1', current: null }]);
+  });
+});
+
+describe('fair guest interleaving & display metadata', () => {
+  it('round-robins across devices while preserving newest-first order per device', () => {
+    const ordered = interleaveGuestRows([
+      { id: 'a1', device_id: 'devA', table_label: 'Table 1' },
+      { id: 'a2', device_id: 'devA', table_label: 'Table 1' },
+      { id: 'a3', device_id: 'devA', table_label: 'Table 1' },
+      { id: 'b1', device_id: 'devB', table_label: 'Table 2' },
+      { id: 'b2', device_id: 'devB', table_label: 'Table 2' },
+      { id: 'c1', device_id: 'devC', table_label: 'Table 3' },
+    ]);
+    expect(ordered.map((r) => r.id)).toEqual(['a1', 'b1', 'c1', 'a2', 'b2', 'a3']);
+  });
+
+  it('interleaves distinct devices in /api/display/playlist and returns tableLabel + totalGuestCount', async () => {
+    const t = setup();
+    const extraTable = seedTables(t.db, { count: 2 }).created[0]!;
+
+    const insertForDevice = (deviceId: string, tableId: number, approvedAt: number) => {
+      const id = t.add({ approvedAt });
+      t.db.prepare('UPDATE media SET device_id = ?, seating_table_id = ? WHERE id = ?').run(deviceId, tableId, id);
+      return id;
+    };
+
+    // devA uploads 3 newer shots; devB uploads 1 earlier shot
+    const a3 = insertForDevice('devA', extraTable.id, T0 + 300);
+    const a2 = insertForDevice('devA', extraTable.id, T0 + 200);
+    const a1 = insertForDevice('devA', extraTable.id, T0 + 100);
+    const b1 = insertForDevice('devB', 1, T0 + 50);
+    const feat = t.add({ featured: true });
+
+    const { body } = await t.playlist();
+    expect(body.totalGuestCount).toBe(4);
+    expect(body.items.map((i) => i.id)).toEqual([a3, b1, a2, a1, feat]);
+    expect(body.items[0]?.tableLabel).toBe(extraTable.label);
+    expect(body.items[1]?.tableLabel).toBe('Table 1');
+    expect(body.items[4]?.tableLabel).toBeNull();
   });
 });
