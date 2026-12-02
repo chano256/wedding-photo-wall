@@ -4,14 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Same as `pnpm check` locally: typecheck, unit/API tests, build.
+  # Fast quality gate: typecheck, unit/API/web tests, production builds, chaos suite,
+  # shell script syntax checks, and Docker Compose schema validation.
   check:
+    name: Typecheck, Unit, Chaos & Config
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -21,19 +27,41 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck, test, and build
+        run: pnpm check
+      - name: Real-process chaos suite
+        run: pnpm test:chaos
+      - name: Validate shell scripts
+        run: bash -n deploy/bootstrap-droplet.sh deploy/remote-deploy.sh scripts/launch-display-kiosk.sh
+      - name: Validate Docker Compose configs
+        run: |
+          ENV_FILE=.env.example DOMAIN=photos.example.com docker compose config --quiet
+          ENV_FILE=.env.example docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
 
-  # Builds the production image exactly as `docker compose up --build` does.
+  # Builds the production Docker image with Buildx + GHA layer caching (no push on PRs).
   docker-build:
+    name: Docker Build Verify
     runs-on: ubuntu-latest
+    needs: check
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t wedding-photo-wall .
+      - uses: docker/setup-buildx-action@v3
+      - name: Build production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-  # Real storage + real Chromium: the storage smoke test and the browser end-to-end test.
+  # Real RustFS storage + ffmpeg + real Chromium end-to-end verification.
   e2e:
+    name: End-to-End (RustFS + Chromium + FFmpeg)
     runs-on: ubuntu-latest
     needs: check
     timeout-minutes: 25
@@ -54,52 +82,129 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - name: Install dependencies and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
       - name: Start RustFS storage
         run: |
           docker run -d --name storage -p 9000:9000 \
-            -e RUSTFS_ACCESS_KEY=$S3_ACCESS_KEY -e RUSTFS_SECRET_KEY=$S3_SECRET_KEY \
-            -e RUSTFS_ADDRESS=0.0.0.0:9000 -e RUSTFS_CORS_ALLOWED_ORIGINS='*' \
+            -e RUSTFS_ACCESS_KEY="$S3_ACCESS_KEY" \
+            -e RUSTFS_SECRET_KEY="$S3_SECRET_KEY" \
+            -e RUSTFS_ADDRESS=0.0.0.0:9000 \
+            -e RUSTFS_CORS_ALLOWED_ORIGINS='*' \
             --user root rustfs/rustfs:latest /data
+          ready=0
           for i in $(seq 1 30); do
-            curl -s -o /dev/null http://localhost:9000/ && break
+            if curl -s -o /dev/null http://localhost:9000/; then
+              ready=1
+              break
+            fi
             sleep 2
           done
+          if [ "$ready" -ne 1 ]; then
+            echo "RustFS failed to start" >&2
+            docker logs storage || true
+            exit 1
+          fi
       - name: Storage smoke test
         run: pnpm storage:smoke
-      - name: Install e2e dependencies
+      - name: Install e2e dependencies (ffmpeg + Pillow + puppeteer-core)
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-          pip install pillow
-          cd tools/e2e && npm install && python3 make-assets.py
-      - name: Start the server
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg python3-pil
+          cd tools/e2e
+          npm install --no-audit --no-fund
+          python3 make-assets.py
+      - name: Start server and seed tables via Admin API
         run: |
-          export WEB_DIST_DIR=$PWD/apps/web/dist
+          export WEB_DIST_DIR="$PWD/apps/web/dist"
           cd apps/server
           nohup node dist/index.js > /tmp/server.log 2>&1 &
+          ready=0
           for i in $(seq 1 30); do
-            curl -sf http://localhost:3000/api/health/live && break
+            if curl -sf http://localhost:3000/api/health/live > /dev/null; then
+              ready=1
+              break
+            fi
             sleep 1
           done
+          if [ "$ready" -ne 1 ]; then
+            echo "Server failed to start" >&2
+            cat /tmp/server.log || true
+            exit 1
+          fi
           curl -sf -c /tmp/admin.cookie -H 'Content-Type: application/json' \
             -d "{\"passcode\":\"$ADMIN_PASSCODE\"}" \
             http://localhost:3000/api/admin/login > /dev/null
           curl -sf -b /tmp/admin.cookie -H 'Content-Type: application/json' \
             -d '{"count":2}' \
             http://localhost:3000/api/admin/tables > /tmp/tables.json
-          cat /tmp/tables.json
       - name: Browser end-to-end test
         run: |
           code=$(node -e "const d = JSON.parse(require('fs').readFileSync('/tmp/tables.json', 'utf8')); console.log(d.tables[0].code);")
           cd tools/e2e
-          CHROME_PATH=$(which google-chrome) \
+          CHROME_PATH="$(which google-chrome)" \
             node e2e.mjs http://localhost:3000 http://localhost:9000 /tmp/e2e.db "$code"
-      - name: Upload screenshots and logs
+      - name: Upload screenshots and server logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-output
+          retention-days: 7
           path: |
             tools/e2e/out
             /tmp/server.log
+
+  # Publishes an immutable, SHA-tagged image to GHCR on every green push to main.
+  # Uses the built-in GITHUB_TOKEN (zero extra secrets required).
+  publish:
+    name: Publish Immutable Image (GHCR)
+    runs-on: ubuntu-latest
+    needs: [check, docker-build, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute image metadata
+        id: meta
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          short_sha="${GITHUB_SHA::7}"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "tags=${image}:sha-${short_sha},${image}:latest" >> "$GITHUB_OUTPUT"
+      - name: Build and push immutable image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.short_sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Publish summary
+        run: |
+          {
+            echo "### Published Container Image"
+            echo ""
+            echo "- **Immutable tag:** \`${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}\`"
+            echo "- **Rolling tag:** \`${{ steps.meta.outputs.image }}:latest\`"
+            echo "- **Digest:** \`${{ steps.push.outputs.digest }}\`"
+            echo "- **APP_VERSION:** \`${{ steps.meta.outputs.short_sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

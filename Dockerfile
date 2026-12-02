@@ -22,6 +22,10 @@ RUN pnpm --filter @wedding/server --prod deploy --legacy /out/server
 
 # ---- runtime ------------------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runtime
+ARG APP_VERSION=dev
+LABEL org.opencontainers.image.title="wedding-photo-wall" \
+      org.opencontainers.image.description="QR-powered live photo/video wall for wedding receptions" \
+      org.opencontainers.image.revision="${APP_VERSION}"
 # ffmpeg/ffprobe are used by the video worker; tini gives clean signal handling as PID 1.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg tini \
@@ -32,6 +36,7 @@ COPY --from=build /app/apps/web/dist ./web-dist
 
 ENV NODE_ENV=production \
     PORT=3000 \
+    APP_VERSION=${APP_VERSION} \
     DATABASE_PATH=/data/wedding.db \
     WEB_DIST_DIR=/app/web-dist
 # SQLite lives on a volume so it survives container rebuilds.

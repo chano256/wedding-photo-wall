@@ -1,0 +1,282 @@
+name: Deploy Production
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "GHCR image tag to deploy (e.g. latest or sha-abc1234 for 1-click rollback)"
+        required: true
+        default: "latest"
+        type: string
+      skip_public_health:
+        description: "Skip external HTTPS check (only if DNS/TLS is still propagating)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: read
+
+# Never cancel an active production deployment mid-flight.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Zero-SSH Deploy to Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    environment:
+      name: production
+      url: ${{ vars.DOMAIN != '' && format('https://{0}', vars.DOMAIN) || '' }}
+    steps:
+      - name: Check deployment gate
+        id: gate
+        run: |
+          if [ "${{ vars.DEPLOY_ENABLED }}" != "true" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "ERROR: Set the GitHub 'production' environment variable DEPLOY_ENABLED=true before running a manual deploy. See docs/DEPLOY.md Section 3." >&2
+              exit 1
+            fi
+            {
+              echo "### Production Auto-Deploy Skipped"
+              echo ""
+              echo "CI passed and published the immutable container image to GHCR."
+              echo ""
+              echo "To enable automatic zero-SSH deployments to your DigitalOcean Droplet:"
+              echo "1. Complete **docs/DEPLOY.md** Sections 1–3 (Cloudflare R2, Droplet bootstrap, GitHub \`production\` environment secrets/variables)."
+              echo "2. Set environment variable \`DEPLOY_ENABLED\` to \`true\` in **Settings → Environments → production**."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout deployed commit
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Resolve target image and version
+        if: steps.gate.outputs.enabled == 'true'
+        id: target
+        run: |
+          image_base="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            head_sha="${{ github.event.workflow_run.head_sha }}"
+            short_sha="${head_sha::7}"
+            tag="sha-${short_sha}"
+            expected_version="${short_sha}"
+          else
+            tag="${{ inputs.image_tag }}"
+            if [[ "$tag" =~ ^sha-([0-9a-f]{7,40})$ ]]; then
+              expected_version="${BASH_REMATCH[1]}"
+            else
+              expected_version=""
+            fi
+          fi
+          echo "image=${image_base}:${tag}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "expected_version=${expected_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate required production configuration
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DOMAIN: ${{ vars.DOMAIN }}
+          S3_ENDPOINT: ${{ vars.S3_ENDPOINT }}
+          S3_PUBLIC_ENDPOINT: ${{ vars.S3_PUBLIC_ENDPOINT }}
+          S3_BUCKET: ${{ vars.S3_BUCKET }}
+          S3_ACCESS_KEY: ${{ secrets.S3_ACCESS_KEY }}
+          S3_SECRET_KEY: ${{ secrets.S3_SECRET_KEY }}
+          ADMIN_PASSCODE: ${{ secrets.ADMIN_PASSCODE }}
+          ADMIN_SESSION_SECRET: ${{ secrets.ADMIN_SESSION_SECRET }}
+        run: |
+          set +x
+          missing=()
+          for name in DEPLOY_HOST DEPLOY_SSH_KEY DOMAIN S3_ENDPOINT S3_PUBLIC_ENDPOINT S3_BUCKET S3_ACCESS_KEY S3_SECRET_KEY ADMIN_PASSCODE ADMIN_SESSION_SECRET; do
+            if [ -z "${!name}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "ERROR: Missing required GitHub 'production' environment secrets/variables: ${missing[*]}" >&2
+            echo "See docs/DEPLOY.md Section 3 for the exact checklist." >&2
+            exit 1
+          fi
+          if [ "${#ADMIN_PASSCODE}" -lt 12 ]; then
+            echo "ERROR: ADMIN_PASSCODE must be at least 12 characters." >&2
+            exit 1
+          fi
+
+      - name: Render production .env securely
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DOMAIN: ${{ vars.DOMAIN }}
+          S3_ENDPOINT: ${{ vars.S3_ENDPOINT }}
+          S3_PUBLIC_ENDPOINT: ${{ vars.S3_PUBLIC_ENDPOINT }}
+          S3_REGION: ${{ vars.S3_REGION || 'auto' }}
+          S3_BUCKET: ${{ vars.S3_BUCKET }}
+          S3_ACCESS_KEY: ${{ secrets.S3_ACCESS_KEY }}
+          S3_SECRET_KEY: ${{ secrets.S3_SECRET_KEY }}
+          S3_FORCE_PATH_STYLE: ${{ vars.S3_FORCE_PATH_STYLE || 'true' }}
+          UPLOAD_MAX_PER_DEVICE: ${{ vars.UPLOAD_MAX_PER_DEVICE || '4' }}
+          UPLOAD_WINDOW_MINUTES: ${{ vars.UPLOAD_WINDOW_MINUTES || '10' }}
+          BACKUP_INTERVAL_MINUTES: ${{ vars.BACKUP_INTERVAL_MINUTES || '5' }}
+          BACKUP_RETENTION_COUNT: ${{ vars.BACKUP_RETENTION_COUNT || '12' }}
+          APP_MEM_LIMIT: ${{ vars.APP_MEM_LIMIT || '1536M' }}
+          LOG_LEVEL: ${{ vars.LOG_LEVEL || 'info' }}
+          ADMIN_PASSCODE: ${{ secrets.ADMIN_PASSCODE }}
+          FEATURED_PASSCODE: ${{ secrets.FEATURED_PASSCODE }}
+          ADMIN_SESSION_SECRET: ${{ secrets.ADMIN_SESSION_SECRET }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: ${{ vars.SENTRY_ENVIRONMENT || 'production' }}
+        run: |
+          set +x
+          umask 077
+          cat > /tmp/wedding.prod.env <<EOF
+          NODE_ENV=production
+          PORT=3000
+          HOST=0.0.0.0
+          LOG_LEVEL=${LOG_LEVEL}
+          DATABASE_PATH=/data/wedding.db
+          DOMAIN=${DOMAIN}
+          S3_ENDPOINT=${S3_ENDPOINT}
+          S3_PUBLIC_ENDPOINT=${S3_PUBLIC_ENDPOINT}
+          S3_REGION=${S3_REGION}
+          S3_BUCKET=${S3_BUCKET}
+          S3_ACCESS_KEY=${S3_ACCESS_KEY}
+          S3_SECRET_KEY=${S3_SECRET_KEY}
+          S3_FORCE_PATH_STYLE=${S3_FORCE_PATH_STYLE}
+          S3_AUTO_CREATE_BUCKET=false
+          S3_CORS_ORIGINS=https://${DOMAIN}
+          PRESIGN_PUT_TTL_SECONDS=900
+          PRESIGN_GET_TTL_SECONDS=21600
+          UPLOAD_MAX_PER_DEVICE=${UPLOAD_MAX_PER_DEVICE}
+          UPLOAD_WINDOW_MINUTES=${UPLOAD_WINDOW_MINUTES}
+          ADMIN_PASSCODE=${ADMIN_PASSCODE}
+          FEATURED_PASSCODE=${FEATURED_PASSCODE}
+          ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET}
+          TRUST_PROXY=true
+          STALE_UPLOAD_MINUTES=30
+          BACKUP_DIR=/data/backups
+          BACKUP_INTERVAL_MINUTES=${BACKUP_INTERVAL_MINUTES}
+          BACKUP_RETENTION_COUNT=${BACKUP_RETENTION_COUNT}
+          APP_MEM_LIMIT=${APP_MEM_LIMIT}
+          BACKUP_UPLOAD_TO_S3=true
+          SENTRY_DSN=${SENTRY_DSN}
+          SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT}
+          EOF
+
+      - name: Configure SSH client
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.DEPLOY_HOST_KEY }}
+        run: |
+          set +x
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          if [ -n "$DEPLOY_HOST_KEY" ]; then
+            if [ "$DEPLOY_PORT" = "22" ]; then
+              printf '%s %s\n' "$DEPLOY_HOST" "$DEPLOY_HOST_KEY" > "$HOME/.ssh/known_hosts"
+            else
+              printf '[%s]:%s %s\n' "$DEPLOY_HOST" "$DEPLOY_PORT" "$DEPLOY_HOST_KEY" > "$HOME/.ssh/known_hosts"
+            fi
+          else
+            echo "::warning::DEPLOY_HOST_KEY secret is not set; falling back to ssh-keyscan. Pin DEPLOY_HOST_KEY for strict MITM protection."
+            ssh-keyscan -p "$DEPLOY_PORT" -T 10 "$DEPLOY_HOST" > "$HOME/.ssh/known_hosts"
+          fi
+          chmod 644 "$HOME/.ssh/known_hosts"
+
+      - name: Sync compose stack, Caddyfile, deploy script, and .env
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+        run: |
+          SSH_OPTS=(-i "$HOME/.ssh/deploy_key" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+          SCP_OPTS=(-i "$HOME/.ssh/deploy_key" -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p /opt/wedding-photo-wall/deploy"
+          scp "${SCP_OPTS[@]}" docker-compose.yml "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/wedding-photo-wall/docker-compose.yml"
+          scp "${SCP_OPTS[@]}" deploy/Caddyfile "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/wedding-photo-wall/deploy/Caddyfile"
+          scp "${SCP_OPTS[@]}" deploy/remote-deploy.sh "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/wedding-photo-wall/deploy/remote-deploy.sh"
+          scp "${SCP_OPTS[@]}" /tmp/wedding.prod.env "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/wedding-photo-wall/.env"
+          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" "chmod 600 /opt/wedding-photo-wall/.env && chmod +x /opt/wedding-photo-wall/deploy/remote-deploy.sh"
+
+      - name: Execute remote atomic deploy (with pre-deploy backup & auto-rollback)
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          APP_IMAGE: ${{ steps.target.outputs.image }}
+          EXPECTED_VERSION: ${{ steps.target.outputs.expected_version }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +x
+          SSH_OPTS=(-i "$HOME/.ssh/deploy_key" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+          printf '%s' "$GHCR_TOKEN" | ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "APP_IMAGE='${APP_IMAGE}' EXPECTED_VERSION='${EXPECTED_VERSION}' GHCR_USER='${GHCR_USER}' /opt/wedding-photo-wall/deploy/remote-deploy.sh"
+
+      - name: Verify public HTTPS endpoint
+        if: steps.gate.outputs.enabled == 'true' && inputs.skip_public_health != true
+        env:
+          DOMAIN: ${{ vars.DOMAIN }}
+          EXPECTED_VERSION: ${{ steps.target.outputs.expected_version }}
+        run: |
+          url="https://${DOMAIN}/api/health"
+          echo "Checking public endpoint: ${url}"
+          for i in $(seq 1 15); do
+            if body="$(curl -fsS --max-time 10 "$url" 2>/dev/null)"; then
+              status="$(printf '%s' "$body" | jq -r '.status // empty')"
+              version="$(printf '%s' "$body" | jq -r '.version // empty')"
+              if [ "$status" = "ok" ] && { [ -z "$EXPECTED_VERSION" ] || [ "$version" = "$EXPECTED_VERSION" ]; }; then
+                echo "Public health OK: ${body}"
+                exit 0
+              fi
+              echo "Attempt ${i}: got ${body}"
+            else
+              echo "Attempt ${i}: waiting for ${url}..."
+            fi
+            sleep 3
+          done
+          echo "ERROR: Public HTTPS health check failed for ${url}" >&2
+          exit 1
+
+      - name: Clean up runner credentials
+        if: always()
+        run: |
+          rm -f /tmp/wedding.prod.env "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
+
+      - name: Deployment summary
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          {
+            echo "### Production Deployment Complete"
+            echo ""
+            echo "- **Image:** \`${{ steps.target.outputs.image }}\`"
+            echo "- **Live Site:** https://${{ vars.DOMAIN }}"
+            echo "- **Admin Panel:** https://${{ vars.DOMAIN }}/admin"
+            echo "- **Venue Display:** https://${{ vars.DOMAIN }}/display"
+            echo "- **Health Check:** https://${{ vars.DOMAIN }}/api/health"
+            echo ""
+            echo "Need to roll back? Run **Actions → Deploy Production → Run workflow** and pass any previous \`sha-<7chars>\` tag."
+          } >> "$GITHUB_STEP_SUMMARY"

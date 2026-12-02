@@ -2,13 +2,28 @@ name: wedding-photo-wall
 
 services:
   app:
+    image: ${APP_IMAGE:-wedding-photo-wall:local}
     build: .
     restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt:
+      - "no-new-privileges:true"
+    deploy:
+      resources:
+        limits:
+          # Generous host-protection ceiling for 2 GB ($18/$12) Droplet; set APP_MEM_LIMIT=768M on a 1 GB ($6) test Droplet.
+          memory: ${APP_MEM_LIMIT:-1536M}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     env_file:
       - path: ${ENV_FILE:-.env}
         required: true
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       PORT: "3000"
       DATABASE_PATH: /data/wedding.db
       WEB_DIST_DIR: /app/web-dist
@@ -34,6 +49,17 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       app:
         condition: service_healthy
