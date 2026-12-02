@@ -47,7 +47,6 @@ async function main() {
   const admin = loadAdminConfig();
   if (admin.enabled) logger.info({ sessionHours: admin.sessionTtlMs / 3_600_000 }, 'admin area enabled');
   else logger.warn('admin area disabled: set ADMIN_PASSCODE in .env to enable it');
-  if (process.env.ADMIN_SECRET_PATH) logger.warn('ADMIN_SECRET_PATH is no longer used; the admin page is simply /admin');
 
   const publicStoragePort = parsePublicPort();
   if (publicStoragePort) logger.info({ publicStoragePort }, 'storage links follow the address the browser used');

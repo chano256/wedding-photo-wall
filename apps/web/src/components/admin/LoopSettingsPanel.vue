@@ -113,12 +113,20 @@ async function onSubmit() {
       </p>
       <div class="mt-5 flex flex-wrap gap-2">
         <RouterLink
-          to="/display"
+          to="/"
           target="_blank"
           rel="noopener"
           class="inline-flex min-h-11 items-center rounded-xl bg-[var(--adm-accent)] px-4 text-sm font-semibold text-[var(--adm-accent-ink)] transition hover:opacity-90"
         >
-          Open /display
+          Open live display
+        </RouterLink>
+        <RouterLink
+          to="/health"
+          target="_blank"
+          rel="noopener"
+          class="inline-flex min-h-11 items-center rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] px-4 text-sm font-medium text-[var(--adm-ink)] transition hover:bg-[var(--adm-surface-alt)]"
+        >
+          System health
         </RouterLink>
       </div>
     </section>

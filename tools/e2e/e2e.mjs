@@ -224,9 +224,6 @@ try {
     await login(admin, 'wrong-passcode-xx');
     await waitText(admin, 'not right');
     check('admin: a wrong passcode is refused with a clear message', !(await bodyText(admin)).includes('Moderation'));
-    // an old bookmark with a secret segment still lands on the login page
-    await admin.goto(`${base}/admin/some-old-secret-link`, { waitUntil: 'networkidle0' });
-    check('admin: old /admin/<secret> bookmarks redirect to /admin', new URL(admin.url()).pathname === '/admin');
 
     await login(admin, ADMIN_PASSCODE);
     await waitText(admin, 'Moderation');

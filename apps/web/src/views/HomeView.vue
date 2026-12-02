@@ -27,10 +27,11 @@ onMounted(async () => {
 <template>
   <main class="mx-auto flex min-h-full max-w-2xl flex-col gap-6 px-6 py-12 text-ink">
     <header class="space-y-2">
-      <p class="text-xs font-semibold uppercase tracking-widest text-accent">System overview</p>
+      <p class="text-xs font-semibold uppercase tracking-widest text-accent">System health</p>
       <h1 class="font-serif text-3xl font-normal tracking-tight sm:text-4xl">Wedding Photo Wall</h1>
       <p class="text-sm text-muted">
-        Local status and quick links for setup. Guests scan table QR codes to go straight to their upload page.
+        Live service diagnostics and quick links. Guests scan table QR codes to upload, and the main domain opens the
+        live display.
       </p>
     </header>
 
@@ -79,7 +80,7 @@ onMounted(async () => {
         <span class="text-xs text-muted">Moderate uploads, manage tables &amp; QR cards, tune display settings</span>
       </RouterLink>
       <RouterLink
-        to="/display"
+        to="/"
         class="flex flex-col gap-1 rounded-2xl border border-line bg-surface p-5 shadow-xs transition hover:border-accent"
       >
         <span class="text-base font-semibold text-ink">Venue display →</span>
