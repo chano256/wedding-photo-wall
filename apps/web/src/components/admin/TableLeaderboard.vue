@@ -163,3 +163,4 @@ function breakdownText(row: AdminTableMetric): string {
     </div>
   </section>
 </template>
+
