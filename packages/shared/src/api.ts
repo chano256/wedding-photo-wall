@@ -121,6 +121,12 @@ export interface PinResult {
   pinnedAt: number;
 }
 
+/** DELETE /api/admin/media/:id (super admin only) */
+export interface DeleteMediaResult {
+  id: string;
+  deleted: true;
+}
+
 /** POST /api/admin/media/bulk */
 export interface BulkModerationResult {
   changed: number;

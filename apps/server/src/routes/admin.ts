@@ -21,6 +21,7 @@ import {
   type AdminTableList,
   type AdminUserList,
   type BulkModerationResult,
+  type DeleteMediaResult,
   type MediaStatus,
   type ModerationAction,
   type ModerationResult,
@@ -421,6 +422,47 @@ export function adminRoutes({
     }
     logger.info({ mediaId: id }, 'pinned');
     return c.json<PinResult>({ id, pinnedAt: t });
+  });
+
+  /** Permanently delete a media item and its stored files (couple / super admin only). */
+  app.delete('/media/:id', requireSuper, async (c) => {
+    const id = c.req.param('id') ?? '';
+    const row = MEDIA_ID_PATTERN.test(id)
+      ? (db
+          .prepare('SELECT id, status, raw_key, web_key, thumb_key FROM media WHERE id = ?')
+          .get(id) as
+          | {
+              id: string;
+              status: MediaStatus;
+              raw_key: string;
+              web_key: string | null;
+              thumb_key: string | null;
+            }
+          | undefined)
+      : undefined;
+    if (!row) return fail(c, 404, 'not_found', 'We could not find that upload.');
+    if (row.status === 'uploading' || row.status === 'processing') {
+      return fail(
+        c,
+        409,
+        'invalid_transition',
+        `That upload cannot be deleted while it is ${row.status}.`,
+        { status: row.status },
+      );
+    }
+
+    const keys = [...new Set([row.raw_key, row.web_key, row.thumb_key].filter((k): k is string => Boolean(k)))];
+    try {
+      for (const key of keys) await storage.remove(key);
+    } catch (err) {
+      logger.error({ err, mediaId: id }, 'failed to delete media files from storage');
+      return fail(c, 503, 'storage_unavailable', 'Could not remove the file from storage. Please try again.');
+    }
+
+    db.prepare('DELETE FROM media WHERE id = ?').run(id);
+    const actor = c.get('user');
+    logger.info({ mediaId: id, actor: actor.username, removedKeys: keys.length }, 'media deleted permanently');
+    return c.json<DeleteMediaResult>({ id, deleted: true });
   });
 
   /* ----------------------------- featured media ----------------------------- */

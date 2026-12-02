@@ -4,8 +4,8 @@ import type { AdminMediaItem } from '@wedding/shared';
 import { formatDuration, timeAgo } from '../lib/format';
 import { formatBytes, mediaPreviewUrl } from '../lib/media';
 
-const props = defineProps<{ item: AdminMediaItem; busy: boolean; now: number }>();
-defineEmits<{ approve: []; hide: []; pin: []; inspect: [] }>();
+const props = defineProps<{ item: AdminMediaItem; busy: boolean; now: number; canDelete?: boolean }>();
+defineEmits<{ approve: []; hide: []; pin: []; remove: []; inspect: [] }>();
 
 const previewUrl = computed(() => mediaPreviewUrl(props.item));
 const sourceLabel = computed(() => props.item.tableLabel ?? 'Featured');
@@ -119,6 +119,15 @@ const actorLabel = computed(() => {
           Hide
         </button>
       </div>
+      <button
+        v-if="canDelete && (item.status === 'pending' || item.status === 'approved' || item.status === 'hidden')"
+        type="button"
+        class="min-h-10 w-full rounded-xl border border-red-500/30 bg-red-500/5 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-500/15 disabled:opacity-50"
+        :disabled="busy"
+        @click="$emit('remove')"
+      >
+        Delete permanently
+      </button>
     </div>
   </li>
 </template>

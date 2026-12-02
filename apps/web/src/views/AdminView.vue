@@ -45,6 +45,7 @@ function resetSessionState() {
   stopPolling();
   inspectId.value = null;
   confirmApproveOpen.value = false;
+  pendingDeleteItem.value = null;
   currentUser.value = null;
   section.value = 'moderate';
   tables.value = [];
@@ -274,6 +275,32 @@ async function confirmApproveAll() {
     await refresh();
   } catch (e) {
     handleFailure(e);
+  }
+}
+
+const pendingDeleteItem = ref<AdminMediaItem | null>(null);
+function requestDelete(item: AdminMediaItem) {
+  if (!isSuper.value) return;
+  pendingDeleteItem.value = item;
+}
+
+async function confirmDelete() {
+  const target = pendingDeleteItem.value;
+  pendingDeleteItem.value = null;
+  if (!target || !isSuper.value) return;
+  busy.value = new Set(busy.value).add(target.id);
+  try {
+    await adminApi.deleteMedia(target.id);
+    advanceInspectAfterRemoval(target.id);
+    items.value = items.value.filter((i) => i.id !== target.id);
+    await refresh();
+  } catch (e) {
+    handleFailure(e);
+    await refresh();
+  } finally {
+    const next = new Set(busy.value);
+    next.delete(target.id);
+    busy.value = next;
   }
 }
 
@@ -601,7 +628,11 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
             Hide takes a photo off the screen but keeps it, in case you change your mind.
           </p>
           <p v-else-if="tab === 'hidden'" class="text-xs text-[var(--adm-muted)] sm:text-sm">
-            Hidden photos stay saved (nothing is ever removed). Approve brings one back.
+            {{
+              isSuper
+                ? 'Hidden items stay off the screen but saved for export until you delete them. Approve brings one back.'
+                : 'Hidden photos stay saved (nothing is ever removed). Approve brings one back.'
+            }}
           </p>
 
           <div
@@ -618,9 +649,11 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
               :item="item"
               :busy="busy.has(item.id)"
               :now="now"
+              :can-delete="isSuper"
               @approve="act(item, 'approve')"
               @hide="act(item, 'hide')"
               @pin="pin(item)"
+              @remove="requestDelete(item)"
               @inspect="inspectId = item.id"
             />
           </ul>
@@ -631,12 +664,14 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
             :now="now"
             :has-prev="inspectedIndex > 0"
             :has-next="inspectedIndex >= 0 && inspectedIndex < items.length - 1"
+            :can-delete="isSuper"
             @close="inspectId = null"
             @prev="stepLightbox(-1)"
             @next="stepLightbox(1)"
             @approve="(item) => act(item, 'approve')"
             @hide="(item) => act(item, 'hide')"
             @pin="pin"
+            @remove="requestDelete"
           />
 
           <ConfirmDialog
@@ -646,6 +681,17 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
             confirm-label="Yes, approve all"
             @confirm="confirmApproveAll"
             @cancel="confirmApproveOpen = false"
+          />
+
+          <ConfirmDialog
+            :open="pendingDeleteItem !== null"
+            :title="`Delete this ${pendingDeleteItem?.kind ?? 'item'} permanently?`"
+            description="This deletes the file from storage and removes it from your post-wedding export. This cannot be undone."
+            confirm-label="Delete permanently"
+            confirm-text="delete"
+            :danger="true"
+            @confirm="confirmDelete"
+            @cancel="pendingDeleteItem = null"
           />
         </template>
 

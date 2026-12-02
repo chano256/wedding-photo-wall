@@ -733,3 +733,70 @@ describe('table listing and renaming', () => {
     expect((await t.app.request('/api/admin/tables/qr-cards?tableId=999', { headers: { cookie } })).status).toBe(404);
   });
 });
+
+describe('couple-only permanent media deletion', () => {
+  it('blocks moderators and allows the couple to permanently delete pending, approved, and hidden media', async () => {
+    const t = setup();
+    const superCookie = await t.login();
+
+    const createdMod = await t.send('POST', '/api/admin/users', {
+      cookie: superCookie,
+      body: { username: 'helper', displayName: 'Helper', passcode: 'helper-pass' },
+    });
+    expect(createdMod.status).toBe(201);
+
+    const modLogin = await t.send('POST', '/api/admin/login', {
+      body: { username: 'helper', passcode: 'helper-pass' },
+    });
+    expect(modLogin.status).toBe(200);
+    const modCookie = modLogin.headers.get('set-cookie')!.split(';')[0]!;
+
+    const mediaId = t.addMedia({ status: 'approved' });
+    const rawKey = `raw/${mediaId}.jpg`;
+    const webKey = `web/${mediaId}.mp4`;
+    const thumbKey = `thumb/${mediaId}.jpg`;
+    t.db.prepare('UPDATE media SET web_key = ?, thumb_key = ? WHERE id = ?').run(webKey, thumbKey, mediaId);
+    await t.storage.putObject(rawKey, SAMPLE_BYTES.jpeg, 'image/jpeg');
+    await t.storage.putObject(webKey, SAMPLE_BYTES.mp4, 'video/mp4');
+    await t.storage.putObject(thumbKey, SAMPLE_BYTES.jpeg, 'image/jpeg');
+
+    // Moderator cannot delete
+    const modDel = await t.send('DELETE', `/api/admin/media/${mediaId}`, { cookie: modCookie, body: {} });
+    expect(modDel.status).toBe(403);
+    expect(await t.storage.head(rawKey)).not.toBeNull();
+
+    // Couple can delete permanently
+    const superDel = await t.send('DELETE', `/api/admin/media/${mediaId}`, { cookie: superCookie, body: {} });
+    expect(superDel.status).toBe(200);
+    expect(await superDel.json()).toEqual({ id: mediaId, deleted: true });
+    expect(t.db.prepare('SELECT id FROM media WHERE id = ?').get(mediaId)).toBeUndefined();
+    expect(await t.storage.head(rawKey)).toBeNull();
+    expect(await t.storage.head(webKey)).toBeNull();
+    expect(await t.storage.head(thumbKey)).toBeNull();
+
+    // Deleting again returns 404
+    expect((await t.send('DELETE', `/api/admin/media/${mediaId}`, { cookie: superCookie, body: {} })).status).toBe(404);
+  });
+
+  it('refuses deleting uploading/processing items and preserves the DB row if storage removal fails', async () => {
+    const t = setup();
+    const superCookie = await t.login();
+
+    const processingId = t.addMedia({ status: 'processing', kind: 'video' });
+    const blocked = await t.send('DELETE', `/api/admin/media/${processingId}`, { cookie: superCookie, body: {} });
+    expect(blocked.status).toBe(409);
+
+    const hiddenId = t.addMedia({ status: 'hidden' });
+    await t.storage.putObject(`raw/${hiddenId}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
+    const origRemove = t.storage.remove.bind(t.storage);
+    t.storage.remove = async () => {
+      throw new Error('storage down');
+    };
+    const failed = await t.send('DELETE', `/api/admin/media/${hiddenId}`, { cookie: superCookie, body: {} });
+    expect(failed.status).toBe(503);
+    expect(t.db.prepare('SELECT id FROM media WHERE id = ?').get(hiddenId)).toBeDefined();
+
+    t.storage.remove = origRemove;
+    expect((await t.send('DELETE', `/api/admin/media/${hiddenId}`, { cookie: superCookie, body: {} })).status).toBe(200);
+  });
+});

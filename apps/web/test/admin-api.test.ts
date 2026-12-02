@@ -143,4 +143,13 @@ describe('admin api client', () => {
       }),
     ).toBe('/api/admin/tables/qr-cards?wifiSsid=OpenNet&wifiSecurity=nopass');
   });
+
+  it('sends JSON DELETE for permanent media deletion', async () => {
+    const r = recorder(() => json(200, { id: '01M8MEP8T94NTG4GYJHTX78JCZ', deleted: true }));
+    const res = await r.api.deleteMedia('01M8MEP8T94NTG4GYJHTX78JCZ');
+    expect(res).toEqual({ id: '01M8MEP8T94NTG4GYJHTX78JCZ', deleted: true });
+    expect(r.calls[0]?.url).toBe('/api/admin/media/01M8MEP8T94NTG4GYJHTX78JCZ');
+    expect(r.calls[0]?.init?.method).toBe('DELETE');
+    expect(new Headers(r.calls[0]?.init?.headers).get('content-type')).toBe('application/json');
+  });
 });

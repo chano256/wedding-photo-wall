@@ -11,6 +11,7 @@ const props = defineProps<{
   now: number;
   hasPrev: boolean;
   hasNext: boolean;
+  canDelete?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   approve: [item: AdminMediaItem];
   hide: [item: AdminMediaItem];
   pin: [item: AdminMediaItem];
+  remove: [item: AdminMediaItem];
 }>();
 
 const dialogEl = ref<HTMLDialogElement | null>(null);
@@ -187,6 +189,15 @@ onBeforeUnmount(() => {
             @click="$emit('hide', item)"
           >
             Hide
+          </button>
+          <button
+            v-if="canDelete && (item.status === 'pending' || item.status === 'approved' || item.status === 'hidden')"
+            type="button"
+            class="min-h-11 rounded-xl border border-red-500/35 bg-red-500/10 px-4 text-sm font-semibold text-red-700 hover:bg-red-500/20 disabled:opacity-50"
+            :disabled="busy"
+            @click="$emit('remove', item)"
+          >
+            Delete
           </button>
         </div>
       </footer>

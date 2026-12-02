@@ -11,6 +11,7 @@ import type {
   AdminUserList,
   AppSettings,
   BulkModerationResult,
+  DeleteMediaResult,
   FeaturedInit,
   ModerationAction,
   ModerationResult,
@@ -68,6 +69,7 @@ export interface AdminApi {
   listMedia(status: AdminListStatus, limit?: number): Promise<AdminMediaList>;
   moderate(id: string, action: ModerationAction): Promise<ModerationResult>;
   pinMedia(id: string): Promise<PinResult>;
+  deleteMedia(id: string): Promise<DeleteMediaResult>;
   bulk(ids: string[], action: ModerationAction): Promise<BulkModerationResult>;
   initFeatured(body: FeaturedInit): Promise<UploadInitResponse>;
   completeFeatured(id: string): Promise<UploadCompleteResponse>;
@@ -100,6 +102,11 @@ export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): 
     listMedia: (status, limit = 200) => request<AdminMediaList>(`${base}/media?status=${status}&limit=${limit}`),
     moderate: (id, action) => request<ModerationResult>(`${base}/media/${encodeURIComponent(id)}/${action}`, jsonPost()),
     pinMedia: (id) => request<PinResult>(`${base}/media/${encodeURIComponent(id)}/pin`, jsonPost()),
+    deleteMedia: (id) =>
+      request<DeleteMediaResult>(`${base}/media/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+      }),
     bulk: (ids, action) => request<BulkModerationResult>(`${base}/media/bulk`, jsonPost({ ids, action })),
     initFeatured: (body) => request<UploadInitResponse>(`${base}/featured/init`, jsonPost(body)),
     completeFeatured: (id) =>
