@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../src/config';
 
@@ -67,5 +70,30 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...required, S3_ENDPOINT: 'not-a-url' })).toThrow(/S3_ENDPOINT/);
     expect(() => loadConfig({ ...required, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...required, SENTRY_DSN: 'not-a-dsn' })).toThrow(/SENTRY_DSN/);
+  });
+
+  it('parses .env.example cleanly with expected local defaults', () => {
+    const templatePath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../../.env.example',
+    );
+    const raw = fs.readFileSync(templatePath, 'utf8');
+    const parsed: Record<string, string> = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq === -1) continue;
+      parsed[trimmed.slice(0, eq)] = trimmed.slice(eq + 1);
+    }
+
+    const c = loadConfig(parsed);
+    expect(c.NODE_ENV).toBe('development');
+    expect(c.S3_BUCKET).toBe('wedding-media');
+    expect(c.S3_ACCESS_KEY).toBe('rustfsadmin');
+    expect(c.S3_SECRET_KEY).toBe('rustfsadmin');
+    expect(c.S3_AUTO_CREATE_BUCKET).toBe(true);
+    expect(c.BACKUP_INTERVAL_MINUTES).toBe(5);
+    expect(parsed.ADMIN_PASSCODE?.length ?? 0).toBeGreaterThanOrEqual(12);
   });
 });

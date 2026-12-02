@@ -1,0 +1,37 @@
+# Local development override: adds RustFS storage and exposes :3000 directly (no Caddy)
+
+services:
+  storage:
+    image: rustfs/rustfs:${RUSTFS_TAG:-latest}
+    restart: unless-stopped
+    command: /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin}
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CORS_ALLOWED_ORIGINS: "*"
+    volumes:
+      - storage-data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  app:
+    depends_on:
+      - storage
+    ports:
+      - "3000:3000"
+    environment:
+      S3_ENDPOINT: http://storage:9000
+      S3_PUBLIC_PORT: ${S3_PUBLIC_PORT:-9000}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3_AUTO_CREATE_BUCKET: "true"
+      TRUST_PROXY: "false"
+
+  caddy:
+    profiles: ["prod"]
+
+volumes:
+  storage-data:

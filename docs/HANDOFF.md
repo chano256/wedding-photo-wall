@@ -1,6 +1,17 @@
-# Handoff: Phases 1–7 complete, Phases 8–9 deploy/print/venue prep complete; Phase 10 rehearsal & freeze next
+# Handoff: All repo code & docs complete (Phases 1–11 prep); local iPhone E2E verification, R2/Droplet deploy & venue rehearsal next
 
 See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review):** one README (e2e docs merged in); **Hide-only**: Reject/Delete/Delete-all removed from API, UI, shared schema and tests (Hide works from pending and approved, Approve from pending and hidden; nothing is deleted, files stay in storage; the `rejected` status remains only for uploads that fail server verification). The e2e admin section was rewritten for this but **not re-run** (needs Chromium/Pillow/ffmpeg). **Docker & RustFS verified:** `docker compose up -d --build` runs `storage` (`rustfs/rustfs:latest`) and `app` (healthy on `:3000`), and `pnpm storage:smoke` passes (CORS preflight and real PUT `Access-Control-Allow-Origin: *` both `PASS`). **Not done yet:** real-phone tests on LAN and the full `tools/e2e` Chromium run. **CI added (`.github/workflows/ci.yml`, never run yet: first push will show whether the `e2e` and `docker-build` jobs need tweaks).** The display must work on several screens (Phase 4). Older paragraphs below that mention Reject/Delete describe the previous behaviour.
+
+## Phases 10–11 & Repo Cleanup: PREP DONE
+- **Simplified env & Docker Compose:**
+  - Single `.env.example` (minimal comments; copied to `.env` with `ADMIN_PASSCODE=allanandvaline` and `S3_PUBLIC_PORT=9000` for local testing). Removed `.env.prod.example`.
+  - Switched `docker-compose.yml` to production (`app` + `caddy:2-alpine` on ports `80`/`443` reading `.env`, so production is simply `docker compose up -d --build`). Added `docker-compose.dev.yml` override (RustFS + `:3000`, `caddy` disabled) wired to `pnpm docker:dev` / `pnpm docker:storage` / `pnpm docker:down`. Removed `docker-compose.prod.yml`.
+- **Consolidated docs (`PLAN.md`, `HANDOFF.md`, `DEPLOY.md`, `RUNBOOK.md`):**
+  - Merged venue testing and 3-week rehearsal/freeze checklists into `docs/DEPLOY.md`, kept `docs/RUNBOOK.md` as the standalone one-page printable helper sheet, and removed `docs/VENUE_TEST.md` and `docs/REHEARSAL.md`.
+- **Verified (346 total tests passing across workspace):**
+  - `pnpm check` -> passed (`packages/shared`: 12 tests, `apps/server`: 242 tests across 24 files, `apps/web`: 92 tests).
+  - `ENV_FILE=.env.example docker compose config --quiet` and `ENV_FILE=.env.example docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet` -> exit 0.
+  - `git diff -- apps/server/src/admin/config.ts` -> empty (untouched).
 
 ## Phase 9 (Table QR cards, print & venue test prep): PREP DONE
 - **Printable table QR card & SVG generator (`apps/server/src/qr-cards.ts`, `apps/server/src/scripts/generate-qr-cards.ts`, `pnpm qr:cards` / `dist/generate-qr-cards.js`):**

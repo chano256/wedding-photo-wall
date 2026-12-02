@@ -1,108 +1,105 @@
-# Production Deployment Guide (Cloudflare R2 + DigitalOcean + Caddy)
+# Production Deploy, Table QR Cards, Rehearsal & Export
 
-This guide covers deploying the wedding photo wall on a single DigitalOcean Droplet with Caddy terminating HTTPS and Cloudflare R2 storing all media and hot SQLite backups.
+Everything needed to deploy with Cloudflare R2 + DigitalOcean + Caddy (`docker-compose.yml`), print table QR cards, run the 3-week rehearsal, and export everything after the wedding.
 
-## 1. Create the Cloudflare R2 bucket and API token
+---
 
-1. In the Cloudflare dashboard, open **R2 Object Storage** and create a bucket (for example `wedding-photo-wall`).
-2. Create an **R2 API Token** with **Object Read & Write** scoped to that bucket. Save:
-   - Account ID (shown in the R2 overview URL / S3 API endpoint)
-   - Access Key ID (`S3_ACCESS_KEY_ID`)
-   - Secret Access Key (`S3_SECRET_ACCESS_KEY`)
-3. *(Recommended)* Connect a **Custom Domain** to the R2 bucket (for example `media.yourwedding.com`) so browser uploads and `<img src>` / `<video src>` requests use your domain instead of `*.r2.cloudflarestorage.com`.
-4. Configure **CORS Policy** on the R2 bucket using [`deploy/r2-cors.json`](../deploy/r2-cors.json), replacing `https://photos.yourwedding.com` with your exact site origin:
-   - `AllowedOrigins`: `["https://photos.yourwedding.com"]`
-   - `AllowedMethods`: `["GET", "HEAD", "PUT"]`
-   - `AllowedHeaders`: `["Content-Type"]`
-   - `ExposeHeaders`: `["ETag"]`
+## 1. Cloudflare R2 & Domain Setup
 
-> [!TIP]
-> Verify CORS before the reception using `pnpm storage:smoke` (with `.env.prod` loaded). Direct phone uploads fail immediately if `PUT` and `Content-Type` are missing from R2 CORS.
+1. Create a private R2 bucket (for example `wedding-photo-wall`) and an **Object Read & Write** API token (`S3_ACCESS_KEY`, `S3_SECRET_KEY`).
+2. *(Recommended)* Connect a Custom Domain to the bucket (for example `media.yourwedding.com`) for `S3_PUBLIC_ENDPOINT`.
+3. Apply the CORS rule from [`deploy/r2-cors.json`](../deploy/r2-cors.json) replacing `https://photos.yourwedding.com` with your production origin (`GET`, `HEAD`, `PUT`, allowed header `Content-Type`, exposed header `ETag`).
+4. In Cloudflare DNS, add an **A** record pointing your domain to the Droplet IP and set **SSL/TLS → Overview** to **Full (strict)**.
 
-## 2. Provision the DigitalOcean Droplet
+---
 
-1. Create an **Ubuntu 24.04 LTS** Droplet in the region closest to your wedding venue (2 vCPU / 4 GB RAM gives comfortable headroom for concurrent Node requests and 720p `ffmpeg` video transcodes).
-2. Install Docker Engine and the Docker Compose plugin:
+## 2. DigitalOcean Droplet & Start
+
+> [!NOTE]
+> A 2 vCPU / 2–4 GB temporary Droplet for wedding week (~\$4–6 total, hourly billing) gives safe RAM/CPU headroom for Caddy + Node + `ffmpeg` 720p transcodes.
+
+1. On Ubuntu 24.04 LTS, install Docker (`curl -fsSL https://get.docker.com | sh`) and open firewall ports:
    ```bash
-   curl -fsSL https://get.docker.com | sh
-   sudo usermod -aG docker "$USER"
+   sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp && sudo ufw enable
    ```
-3. Configure UFW firewall rules so only SSH, HTTP, and HTTPS are reachable:
+2. Clone the repo and create `.env` from [`.env.example`](../.env.example):
    ```bash
-   sudo ufw allow OpenSSH
-   sudo ufw allow 80/tcp
-   sudo ufw allow 443/tcp
-   sudo ufw allow 443/udp
-   sudo ufw enable
+   cp .env.example .env && chmod 600 .env
    ```
-
-## 3. Configure DNS and Cloudflare SSL
-
-1. In Cloudflare DNS, add an **A** record pointing `photos.yourwedding.com` to the Droplet's public IPv4 address.
-   - Start with DNS-only (grey cloud) while Caddy obtains its initial Let's Encrypt certificate, or leave Proxied (orange cloud) on **Full (strict)** SSL/TLS mode.
-2. In Cloudflare **SSL/TLS → Overview**, set encryption mode to **Full (strict)** so Cloudflare validates Caddy's HTTPS certificate end to end.
-
-## 4. Configure and start the production stack
-
-1. Clone the repository on the Droplet and create `.env.prod` from [`.env.prod.example`](../.env.prod.example):
+   Update `.env` for production:
+   - `DOMAIN=photos.yourwedding.com`
+   - `S3_ENDPOINT=https://<CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com`
+   - `S3_PUBLIC_ENDPOINT=https://media.yourwedding.com` (remove `S3_PUBLIC_PORT`)
+   - `S3_REGION=auto`, `S3_BUCKET=...`, `S3_ACCESS_KEY=...`, `S3_SECRET_KEY=...`
+   - `S3_AUTO_CREATE_BUCKET=false`, `S3_CORS_ORIGINS=https://photos.yourwedding.com`
+   - `ADMIN_PASSCODE=...`, `ADMIN_SESSION_SECRET=...` (`openssl rand -hex 32`)
+   - `TRUST_PROXY=true`, `BACKUP_UPLOAD_TO_S3=true`, optional `SENTRY_DSN`
+3. Build and start (`docker-compose.yml` defaults to production with Caddy HTTPS):
    ```bash
-   cp .env.prod.example .env.prod
-   chmod 600 .env.prod
-   ```
-   Fill in `DOMAIN`, `S3_*`, `ADMIN_PASSCODE`, and `ADMIN_COOKIE_SECRET` (`openssl rand -hex 32`).
-   Keep `S3_AUTO_CREATE_BUCKET=false` and `TRUST_PROXY=true`.
-2. Start `app` and `caddy`:
-   ```bash
-   DOMAIN="$(grep '^DOMAIN=' .env.prod | cut -d= -f2)" docker compose -f docker-compose.prod.yml up -d --build
-   ```
-3. Verify the stack is healthy:
-   ```bash
-   docker compose -f docker-compose.prod.yml ps
+   docker compose up -d --build
+   docker compose ps
    curl -fsS https://photos.yourwedding.com/api/health
    ```
-4. Seed the seating tables (use the same `--base-url` your printed QR cards point to):
+4. Seed final seating tables (idempotent — safe to re-run to add tables):
    ```bash
-   docker compose -f docker-compose.prod.yml exec app node dist/seed-tables.js --count 25 --base-url https://photos.yourwedding.com
+   docker compose exec app node dist/seed-tables.js --count 25 --extra "Head Table" --base-url https://photos.yourwedding.com
+   ```
+5. Verify R2 upload/CORS and database backups:
+   ```bash
+   set -a && source .env && set +a && pnpm storage:smoke
+   docker compose exec app node dist/db-backup.js
    ```
 
-## 5. Pre-wedding verification checklist
+---
 
-- Run storage smoke test against your R2 bucket (from a machine or container with `.env.prod` exported):
-  ```bash
-  set -a && source .env.prod && set +a
-  pnpm storage:smoke
-  ```
-- From a real iPhone and Android phone on cellular data (not Wi-Fi):
-  - Scan a table QR code -> upload one photo and one short video (< 10s).
-  - Open `/admin`, sign in with `ADMIN_PASSCODE`, approve both items.
-  - Open `/display` on the venue laptop/projector browser and confirm photo rotation and H.264 video playback.
-- Confirm automated SQLite backups are running locally inside `/data/backups` and uploading to `DB_BACKUP_S3_PREFIX` in R2:
-  ```bash
-  docker compose -f docker-compose.prod.yml exec app node dist/db-backup.js
-  ```
+## 3. Printable Table QR Cards & Venue Test
 
-## 6. Post-wedding full export and shutdown
+1. Generate printable HTML cards (`4up` / `2up` / `1up`, `a4` / `letter`, optional venue Wi-Fi QR) and vector SVGs:
+   ```bash
+   pnpm qr:cards \
+     --base-url https://photos.yourwedding.com \
+     --wifi-ssid "VenueWiFi" --wifi-password "celebrate" \
+     --layout 4up --paper a4 --out ./qr-cards.html --svg-dir ./qr-svgs
+   ```
+   From a production container without local Node:
+   ```bash
+   docker compose exec app node dist/generate-qr-cards.js --base-url https://photos.yourwedding.com --wifi-ssid "VenueWiFi" --wifi-password "celebrate" --out /data/qr-cards.html
+   docker compose cp app:/data/qr-cards.html ./qr-cards.html
+   ```
+2. Open `qr-cards.html` in Chrome, print 1 test sheet at **100% / Actual size** on **matte cardstock (250–300 gsm)**, and verify scanning on an iPhone and Android phone before printing all tables.
+3. At the venue:
+   - Place the 4G/5G router high in the room (`>= 5` Mbps upload, 10–20 GB data bundle + activated backup SIM).
+   - Connect display laptop to AC power + 1080p HDMI (spare cable in bag, OS sleep & auto-updates off) and launch Chrome kiosk:
+     ```bash
+     ./scripts/launch-display-kiosk.sh --screen main https://photos.yourwedding.com/display
+     ```
+   - Test scanning a card -> upload photo + `< 10s` video -> approve in `/admin` -> verify `/display` playback -> unplug internet for 2–5 minutes to confirm cached loop resilience.
 
-After the reception, download all kept media originals, JSON/CSV metadata manifests, and a consistent SQLite snapshot before tearing down the Droplet:
+---
+
+## 4. Dress Rehearsal & Feature Freeze (3 Weeks Before Wedding)
+
+Run one full dry run using **only** [`docs/RUNBOOK.md`](RUNBOOK.md) with your two helpers (Admin Helper + Screen Helper, Allan hands-off):
+
+- [ ] Upload **30–60 curated featured photos/videos** in `/admin` so the screen is populated before guests arrive.
+- [ ] Print 2 copies of [`docs/RUNBOOK.md`](RUNBOOK.md) with URLs, passcode, Wi-Fi, and helper phone numbers filled in.
+- [ ] Test 2–4 phones uploading photos + `< 10s` iPhone HEVC video + intentional `> 10s` rejection.
+- [ ] Admin Helper verifies Approve, Hide, Pin, Pause/Resume uploads, and loop cadence settings.
+- [ ] Screen Helper verifies kiosk launch, multi-screen `/admin` Next/Hide controls, and 5-minute network disconnect recovery.
+- [ ] Verify backup (`dist/db-backup.js`) and rehearsal export (`pnpm media:export --out ./rehearsal-export --status kept --include-derivatives`).
+- [ ] **Feature freeze:** record git SHA and stop changing features/URLs (`Commit: ____________`, `Date: ________`).
+
+---
+
+## 5. Post-Wedding Full Export & Shutdown
+
+Leave uploads open a few days if desired, toggle **Pause uploads** in `/admin`, then export everything from your laptop (do not write large exports onto a small Droplet disk):
 
 ```bash
-# Export inside the app container to /data/export, then copy off the server (or run locally with R2 env vars):
-docker compose -f docker-compose.prod.yml exec app node dist/export-media.js --out /data/export --status kept --include-derivatives
-docker compose -f docker-compose.prod.yml cp app:/data/export ./wedding-export-backup
-```
-
-Or run directly from your laptop once you have pulled `/data/wedding.db` and loaded your R2 credentials:
-
-```bash
+# 1. Copy wedding.db off the server (or run export inside a machine with R2 creds & plenty of disk)
+docker compose cp app:/data/wedding.db ./data/wedding.db
+# 2. Download kept originals (approved + hidden + pending), derivatives, JSON/CSV manifests, and wedding.db
 pnpm media:export --out ./wedding-export --status kept --include-derivatives
 ```
 
-Options:
-- `--status kept` *(default)*: exports `approved`, `hidden`, and `pending` uploads (everything not rejected).
-- `--status approved`: exports only items approved for the display wall.
-- `--status all`: exports every row in `media` (including `rejected`, `uploading`, and `processing`).
-- `--include-derivatives`: also downloads transcoded `web/` and `thumbs/` files alongside `originals/`.
-- `--overwrite`: re-downloads files even if they already exist in the output folder (by default exports resume and skip existing non-empty files).
-- `--no-db`: skips writing `wedding.db`.
-
-Once `./wedding-export-backup` is safely backed up in two places, stop the Droplet (`docker compose -f docker-compose.prod.yml down`) and keep or archive the R2 bucket at your leisure.
+Verify `./wedding-export/originals/`, `manifest.json`, `manifest.csv`, and `wedding.db`, back up to two locations, then run `docker compose down` on the Droplet.

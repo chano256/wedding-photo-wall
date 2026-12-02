@@ -21,6 +21,9 @@
     "db:backup": "pnpm --filter @wedding/server db:backup",
     "media:export": "pnpm --filter @wedding/server media:export",
     "qr:cards": "pnpm --filter @wedding/server qr:cards",
+    "docker:dev": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build",
+    "docker:storage": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d storage",
+    "docker:down": "docker compose -f docker-compose.yml -f docker-compose.dev.yml down",
     "test:load": "node tools/load/run-load.mjs",
     "test:chaos": "node tools/load/chaos.mjs"
   }

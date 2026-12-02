@@ -1,70 +1,53 @@
-# Local stack: the app plus an S3-compatible object store standing in for Cloudflare R2.
-#
-#   docker compose up --build        # app on http://localhost:3000
-#   docker compose up storage        # only storage, when running the app with `pnpm dev`
-#
-# Phones on your Wi-Fi just open http://<laptop-ip>:3000: storage links follow the address the
-# browser used (S3_PUBLIC_PORT), so there is no IP to configure.
 name: wedding-photo-wall
 
 services:
-  storage:
-    # MinIO's community edition is no longer maintained or distributed, so local development
-    # uses RustFS (Apache-2.0, S3-compatible). The app only depends on the S3 API, so any
-    # S3-compatible server works. Pin RUSTFS_TAG to a specific release once you pick one.
-    image: rustfs/rustfs:${RUSTFS_TAG:-latest}
-    restart: unless-stopped
-    command: /data
-    environment:
-      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin}
-      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin}
-      RUSTFS_ADDRESS: 0.0.0.0:9000
-      RUSTFS_CONSOLE_ENABLE: "true"
-      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
-      # Browsers PUT straight to storage from the app's origin, so CORS must allow it.
-      RUSTFS_CORS_ALLOWED_ORIGINS: "*"
-    volumes:
-      - storage-data:/data
-    ports:
-      - "9000:9000" # S3 API (phones upload here via presigned URLs)
-      - "9001:9001" # web console
-
   app:
     build: .
     restart: unless-stopped
-    depends_on:
-      - storage
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: true
     environment:
       NODE_ENV: production
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      S3_ENDPOINT: http://storage:9000
-      # Storage links use the address the browser used to open the app, on this port.
-      S3_PUBLIC_PORT: ${S3_PUBLIC_PORT:-9000}
-      # Fallback if a request carries no usable address.
-      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
-      S3_REGION: us-east-1
-      S3_BUCKET: ${S3_BUCKET:-wedding-media}
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin}
-      S3_FORCE_PATH_STYLE: "true"
-      S3_AUTO_CREATE_BUCKET: "true"
-      S3_CORS_ORIGINS: "*"
-      # Admin area: off unless a passcode (12+ characters) is set (see .env.example)
-      ADMIN_PASSCODE: ${ADMIN_PASSCODE:-}
-      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
-      # Hardening & backups
-      TRUST_PROXY: ${TRUST_PROXY:-false}
-      STALE_UPLOAD_MINUTES: ${STALE_UPLOAD_MINUTES:-30}
-      BACKUP_INTERVAL_MINUTES: ${BACKUP_INTERVAL_MINUTES:-5}
-      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-12}
-      BACKUP_UPLOAD_TO_S3: ${BACKUP_UPLOAD_TO_S3:-false}
-      SENTRY_DSN: ${SENTRY_DSN:-}
-      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
-    ports:
-      - "3000:3000"
+      PORT: "3000"
+      DATABASE_PATH: /data/wedding.db
+      WEB_DIST_DIR: /app/web-dist
+      BACKUP_DIR: /data/backups
+      TRUST_PROXY: "true"
+      S3_AUTO_CREATE_BUCKET: "false"
     volumes:
       - app-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
 
 volumes:
-  storage-data:
   app-data:
+  caddy-data:
+  caddy-config:
