@@ -81,8 +81,6 @@ export interface AdminDeps {
   publicStoragePort?: number;
   /** What the venue screens are showing (shared with the public display routes). */
   displayState?: DisplayState;
-  /** Optional separate passcode required before uploading featured (no-approval) media. */
-  featuredPasscode?: string;
 }
 
 // 5 wrong passcodes within 10 minutes lock login for one minute. Short on purpose: anyone who can
@@ -150,11 +148,9 @@ export function adminRoutes({
   newMediaId: makeId,
   publicStoragePort,
   displayState = new DisplayState(),
-  featuredPasscode,
 }: AdminDeps) {
   const makeMediaId = makeId ?? (() => newMediaId(now()));
   const app = new Hono<AdminEnv>();
-  const featuredPasscodeRequired = Boolean(featuredPasscode);
 
   app.use('*', async (c, next) => {
     await next();
@@ -167,7 +163,6 @@ export function adminRoutes({
       c.json<AdminSession>({
         enabled: false,
         authenticated: false,
-        ...(featuredPasscodeRequired ? { featuredPasscodeRequired: true } : {}),
       }),
     );
     app.all('*', (c) =>
@@ -216,7 +211,6 @@ export function adminRoutes({
       enabled: true,
       authenticated: user !== null,
       ...(user ? { user } : {}),
-      ...(featuredPasscodeRequired ? { featuredPasscodeRequired: true } : {}),
     });
   });
 
@@ -301,16 +295,6 @@ export function adminRoutes({
   // Setup, featured media, tables, and user management belong exclusively to the couple (super admin).
   for (const path of ['/featured', '/featured/*', '/tables', '/tables/*', '/users', '/users/*'])
     app.use(path, requireSuper);
-
-  const checkFeaturedPasscode = (c: Context) => {
-    if (!featuredPasscode) return null;
-    const supplied = c.req.header('x-featured-passcode') ?? '';
-    if (!supplied || !safeEqual(supplied, featuredPasscode)) {
-      logger.warn('featured upload refused: invalid or missing featured passcode');
-      return fail(c, 403, 'featured_passcode_required', 'Enter the featured upload passcode to upload curated media.');
-    }
-    return null;
-  };
 
   const toItem = async (r: MediaRow, publicEndpoint: string | undefined): Promise<AdminMediaItem> => ({
     id: r.id,
@@ -445,8 +429,6 @@ export function adminRoutes({
     '/featured/init',
     bodyLimit({ maxSize: 4 * 1024, onError: (c) => fail(c, 413, 'payload_too_large', 'That request was too large.') }),
     async (c) => {
-      const denied = checkFeaturedPasscode(c);
-      if (denied) return denied;
       const body = await readJson(c);
       if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
       const parsed = featuredInitSchema.safeParse(body.value);
@@ -487,8 +469,6 @@ export function adminRoutes({
   );
 
   app.post('/featured/:id/complete', async (c) => {
-    const denied = checkFeaturedPasscode(c);
-    if (denied) return denied;
     const id = c.req.param('id');
     const row = MEDIA_ID_PATTERN.test(id)
       ? (db

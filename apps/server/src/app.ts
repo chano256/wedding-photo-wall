@@ -17,9 +17,7 @@ import type { Storage } from './storage';
 
 export interface AppDeps {
   config: Pick<Config, 'WEB_DIST_DIR' | 'APP_VERSION'> &
-    Partial<
-      Pick<Config, 'TRUST_PROXY' | 'UPLOAD_MAX_PER_DEVICE' | 'UPLOAD_WINDOW_MINUTES' | 'FEATURED_PASSCODE'>
-    >;
+    Partial<Pick<Config, 'TRUST_PROXY' | 'UPLOAD_MAX_PER_DEVICE' | 'UPLOAD_WINDOW_MINUTES'>>;
   db: DB;
   storage: Storage;
   logger: Logger;
@@ -89,7 +87,6 @@ export function createApp({
       now: clock,
       publicStoragePort,
       displayState,
-      featuredPasscode: config.FEATURED_PASSCODE,
     }),
   );
   const configuredLimits: UploadLimits = {

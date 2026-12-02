@@ -5,7 +5,7 @@ import { prepareFile, putWithProgress } from '../lib/browser';
 import { Uploader, type UploadItem } from '../lib/uploader';
 
 /** Wires the Uploader queue to the admin featured-media endpoints. */
-export function useFeaturedUploader(onUploaded?: () => void, getPasscode?: () => string) {
+export function useFeaturedUploader(onUploaded?: () => void) {
   const items = ref<UploadItem[]>([]);
   const busy = ref(false);
 
@@ -17,8 +17,8 @@ export function useFeaturedUploader(onUploaded?: () => void, getPasscode?: () =>
       caption: caption ?? null,
     }),
     api: {
-      initUpload: (body) => adminApi.initFeatured(body, getPasscode?.()),
-      completeUpload: (mediaId) => adminApi.completeFeatured(mediaId, getPasscode?.()),
+      initUpload: (body) => adminApi.initFeatured(body),
+      completeUpload: (mediaId) => adminApi.completeFeatured(mediaId),
     },
     prepare: prepareFile,
     put: putWithProgress,

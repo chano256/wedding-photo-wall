@@ -80,7 +80,6 @@ Add the following **Environment Secrets** (`Settings → Environments → produc
 | `S3_SECRET_KEY` | Yes | Cloudflare R2 Secret Access Key |
 | `ADMIN_PASSCODE` | Yes | Moderation login passcode (**at least 12 characters**) |
 | `ADMIN_SESSION_SECRET` | Yes | `openssl rand -hex 32` (keeps admin sessions valid across restarts) |
-| `FEATURED_PASSCODE` | Optional | Separate passcode required to upload curated featured media |
 | `SENTRY_DSN` | Optional | Sentry project DSN (`https://<key>@<host>/<projectId>`) |
 
 Add the following **Environment Variables** (`Settings → Environments → production → Environment variables`):

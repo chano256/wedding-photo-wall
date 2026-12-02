@@ -71,7 +71,6 @@ const schema = z.object({
     'must be a valid Sentry DSN (https://<key>@<host>/<projectId>)',
   ),
   SENTRY_ENVIRONMENT: optionalString,
-  FEATURED_PASSCODE: optionalString,
 
   APP_VERSION: z.string().default('dev'),
 });

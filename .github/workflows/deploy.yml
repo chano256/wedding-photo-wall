@@ -138,7 +138,6 @@ jobs:
           APP_MEM_LIMIT: ${{ vars.APP_MEM_LIMIT || '1536M' }}
           LOG_LEVEL: ${{ vars.LOG_LEVEL || 'info' }}
           ADMIN_PASSCODE: ${{ secrets.ADMIN_PASSCODE }}
-          FEATURED_PASSCODE: ${{ secrets.FEATURED_PASSCODE }}
           ADMIN_SESSION_SECRET: ${{ secrets.ADMIN_SESSION_SECRET }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SENTRY_ENVIRONMENT: ${{ vars.SENTRY_ENVIRONMENT || 'production' }}
@@ -166,7 +165,6 @@ jobs:
           UPLOAD_MAX_PER_DEVICE=${UPLOAD_MAX_PER_DEVICE}
           UPLOAD_WINDOW_MINUTES=${UPLOAD_WINDOW_MINUTES}
           ADMIN_PASSCODE=${ADMIN_PASSCODE}
-          FEATURED_PASSCODE=${FEATURED_PASSCODE}
           ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET}
           TRUST_PROXY=true
           STALE_UPLOAD_MINUTES=30

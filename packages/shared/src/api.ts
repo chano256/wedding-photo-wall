@@ -45,7 +45,6 @@ export interface AdminSession {
   enabled: boolean;
   authenticated: boolean;
   user?: AdminSessionUser;
-  featuredPasscodeRequired?: boolean;
 }
 
 export interface AdminUser {

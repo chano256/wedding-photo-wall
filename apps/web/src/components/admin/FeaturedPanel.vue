@@ -2,19 +2,17 @@
 import { ref } from 'vue';
 import type { UploadItem } from '../../lib/uploader';
 
-const props = defineProps<{
-  passcodeRequired: boolean;
+defineProps<{
   items: UploadItem[];
 }>();
 
 const emit = defineEmits<{
-  add: [files: File[], caption: string, passcode: string];
+  add: [files: File[], caption: string];
   retry: [id: number];
   remove: [id: number];
 }>();
 
 const caption = ref('');
-const passcode = ref('');
 const dragging = ref(false);
 const picker = ref<HTMLInputElement | null>(null);
 
@@ -39,8 +37,7 @@ function statusText(item: UploadItem): string {
 
 function submitFiles(files: File[]) {
   if (files.length === 0) return;
-  if (props.passcodeRequired && !passcode.value.trim()) return;
-  emit('add', files, caption.value, passcode.value);
+  emit('add', files, caption.value);
   caption.value = '';
 }
 
@@ -70,31 +67,17 @@ function onDrop(event: DragEvent) {
       </p>
     </div>
 
-    <div class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <div v-if="passcodeRequired" class="flex flex-col gap-1.5">
-        <label for="featured-passcode" class="text-sm font-medium">Featured passcode</label>
-        <input
-          id="featured-passcode"
-          v-model="passcode"
-          type="password"
-          autocomplete="off"
-          placeholder="Passcode to upload"
-          class="min-h-11 rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] px-3.5 text-sm text-[var(--adm-ink)]"
-        />
-      </div>
-
-      <div class="flex flex-col gap-1.5" :class="{ 'sm:col-span-2': !passcodeRequired }">
-        <label for="featured-caption" class="text-sm font-medium">Caption (optional)</label>
-        <input
-          id="featured-caption"
-          v-model="caption"
-          name="caption"
-          type="text"
-          maxlength="200"
-          placeholder="Optional caption shown on the screen"
-          class="min-h-11 rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] px-3.5 text-sm text-[var(--adm-ink)]"
-        />
-      </div>
+    <div class="mt-5 flex flex-col gap-1.5">
+      <label for="featured-caption" class="text-sm font-medium">Caption (optional)</label>
+      <input
+        id="featured-caption"
+        v-model="caption"
+        name="caption"
+        type="text"
+        maxlength="200"
+        placeholder="Optional caption shown on the screen"
+        class="min-h-11 rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] px-3.5 text-sm text-[var(--adm-ink)]"
+      />
     </div>
 
     <div
@@ -118,7 +101,6 @@ function onDrop(event: DragEvent) {
       <button
         type="button"
         class="mt-4 min-h-11 rounded-xl bg-[var(--adm-approve)] px-5 text-sm font-semibold text-white transition hover:bg-[var(--adm-approve-hover)] disabled:opacity-50"
-        :disabled="passcodeRequired && !passcode.trim()"
         @click="picker?.click()"
       >
         Add featured media

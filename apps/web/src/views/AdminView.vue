@@ -36,7 +36,6 @@ const phase = ref<Phase>('checking');
 const currentUser = ref<AdminSessionUser | null>(null);
 const isSuper = computed(() => currentUser.value?.role === 'super');
 const section = ref<WorkspaceSection>('moderate');
-const featuredPasscodeRequired = ref(false);
 
 /* ------------------------------- login ------------------------------- */
 const loginError = ref('');
@@ -420,29 +419,19 @@ async function updateModerator(id: number, patch: UserUpdate) {
 }
 
 /* --------------------------- featured media --------------------------- */
-const activeFeaturedPasscode = ref('');
 const {
   items: featuredItems,
   add: addFeatured,
   retry: retryFeatured,
   remove: removeFeatured,
-} = useFeaturedUploader(
-  () => {
-    void refresh();
-  },
-  () => activeFeaturedPasscode.value,
-);
-
-function onAddFeatured(files: File[], caption: string, passcode: string) {
-  activeFeaturedPasscode.value = passcode;
-  addFeatured(files, caption);
-}
+} = useFeaturedUploader(() => {
+  void refresh();
+});
 
 /* ------------------------------- lifecycle ------------------------------ */
 onMounted(async () => {
   try {
     const session = await adminApi.session();
-    featuredPasscodeRequired.value = Boolean(session.featuredPasscodeRequired);
     if (!session.enabled) phase.value = 'disabled';
     else if (session.authenticated) {
       currentUser.value = session.user ?? null;
@@ -662,9 +651,8 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
 
         <FeaturedPanel
           v-else-if="section === 'featured' && isSuper"
-          :passcode-required="featuredPasscodeRequired"
           :items="featuredItems"
-          @add="onAddFeatured"
+          @add="addFeatured"
           @retry="retryFeatured"
           @remove="removeFeatured"
         />

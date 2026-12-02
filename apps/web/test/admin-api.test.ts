@@ -99,18 +99,15 @@ describe('admin api client', () => {
     expect(error).toMatchObject({ status: 429, code: 'locked_out', retryAfterSeconds: 300 });
   });
 
-  it('forwards X-Featured-Passcode when supplied and supports listing/renaming tables', async () => {
+  it('uploads featured media directly and supports listing/renaming tables', async () => {
     const r = recorder();
-    await r.api.initFeatured(
-      { kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500, caption: null },
-      'vip-secret',
-    );
-    await r.api.completeFeatured('01M8MEP8T94NTG4GYJHTX78JCZ', 'vip-secret');
+    await r.api.initFeatured({ kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500, caption: null });
+    await r.api.completeFeatured('01M8MEP8T94NTG4GYJHTX78JCZ');
     await r.api.listTables();
     await r.api.renameTable(1, 'Family');
 
-    expect(new Headers(r.calls[0]?.init?.headers).get('x-featured-passcode')).toBe('vip-secret');
-    expect(new Headers(r.calls[1]?.init?.headers).get('x-featured-passcode')).toBe('vip-secret');
+    expect(r.calls[0]?.url).toBe('/api/admin/featured/init');
+    expect(r.calls[1]?.url).toBe('/api/admin/featured/01M8MEP8T94NTG4GYJHTX78JCZ/complete');
     expect(r.calls[2]?.url).toBe('/api/admin/tables');
     expect(r.calls[3]?.url).toBe('/api/admin/tables/1');
     expect(r.calls[3]?.init?.method).toBe('PATCH');
