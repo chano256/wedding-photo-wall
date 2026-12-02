@@ -135,6 +135,8 @@ describe('users and role-based moderation', () => {
     expect(patchRes.status).toBe(200);
     expect((await t.login('toast-1234', 'sarah')).res.status).toBe(401);
     expect((await t.login('dance-9999', 'sarah')).res.status).toBe(200);
+    // Leading '@' (as displayed in the UI) is accepted too.
+    expect((await t.login('dance-9999', '@sarah')).res.status).toBe(200);
 
     // Super user cannot be modified through /users/:id.
     expect(
@@ -171,10 +173,15 @@ describe('users and role-based moderation', () => {
     expect((await t.send('POST', `/api/admin/media/${mediaId}/approve`, { cookie: modCookie, body: {} })).status).toBe(200);
     expect((await t.send('POST', `/api/admin/media/${mediaId}/pin`, { cookie: modCookie, body: {} })).status).toBe(200);
     expect((await t.send('POST', `/api/admin/media/${mediaId}/hide`, { cookie: modCookie, body: {} })).status).toBe(200);
+    const tablesRes = await t.send('GET', '/api/admin/tables', { cookie: modCookie });
+    expect(tablesRes.status).toBe(200);
+    const firstTable = ((await tablesRes.json()) as { tables: { id: number }[] }).tables[0]!;
+    expect((await t.send('PATCH', `/api/admin/tables/${firstTable.id}`, { cookie: modCookie, body: { label: 'VIP Table' } })).status).toBe(200);
+    expect((await t.send('GET', `/api/admin/tables/${firstTable.id}/qr.svg`, { cookie: modCookie })).status).toBe(200);
+    expect((await t.send('GET', '/api/admin/tables/qr-cards', { cookie: modCookie })).status).toBe(200);
 
     // Forbidden (403) for moderators:
     expect((await t.send('PATCH', '/api/admin/settings', { cookie: modCookie, body: { uploadsPaused: true } })).status).toBe(403);
-    expect((await t.send('GET', '/api/admin/tables', { cookie: modCookie })).status).toBe(403);
     expect((await t.send('POST', '/api/admin/tables', { cookie: modCookie, body: { count: 1 } })).status).toBe(403);
     expect((await t.send('GET', '/api/admin/users', { cookie: modCookie })).status).toBe(403);
     expect(
@@ -247,8 +254,20 @@ describe('users and role-based moderation', () => {
       body: { disabled: true },
     });
 
-    // Existing session cookie is rejected immediately and login is refused.
+    // Existing session cookie is rejected immediately.
     expect((await t.send('GET', '/api/admin/media?status=pending', { cookie: alexCookie })).status).toBe(401);
-    expect((await t.login('music-5555', 'alex')).res.status).toBe(401);
+
+    // Valid credentials on a disabled account return 403 account_disabled (not 401 invalid_credentials).
+    const disabledLogin = await t.login('music-5555', 'alex');
+    expect(disabledLogin.res.status).toBe(403);
+    expect(await disabledLogin.res.json()).toMatchObject({
+      error: 'account_disabled',
+      message: expect.stringContaining('disabled'),
+    });
+
+    // Wrong credentials on a disabled account still return 401 invalid_credentials so account status is not leaked.
+    const wrongPassLogin = await t.login('wrong-pass', 'alex');
+    expect(wrongPassLogin.res.status).toBe(401);
+    expect(await wrongPassLogin.res.json()).toMatchObject({ error: 'invalid_credentials' });
   });
 });

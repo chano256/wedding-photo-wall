@@ -181,7 +181,12 @@ async function enter() {
       tables.value = loadedTables.tables;
       users.value = loadedUsers.users;
     } else {
-      settings.value = await adminApi.getSettings();
+      const [loadedSettings, loadedTables] = await Promise.all([
+        adminApi.getSettings(),
+        adminApi.listTables(),
+      ]);
+      settings.value = loadedSettings;
+      tables.value = loadedTables.tables;
     }
   } catch (e) {
     handleFailure(e);
@@ -401,7 +406,7 @@ async function createNewTables(rawCount: number) {
 }
 
 async function renameTable(table: AdminTable, nextLabel: string) {
-  if (!nextLabel || nextLabel === table.label || tableBusy.value[table.id] || !isSuper.value) return;
+  if (!nextLabel || nextLabel === table.label || tableBusy.value[table.id]) return;
   tableBusy.value = { ...tableBusy.value, [table.id]: true };
   tableFeedback.value = { ...tableFeedback.value, [table.id]: { ok: true, text: '' } };
   try {
@@ -501,6 +506,9 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
   { key: 'users', label: 'Users' },
   { key: 'settings', label: 'Settings' },
 ];
+const visibleWorkspaceTabs = computed(() =>
+  isSuper.value ? workspaceTabs : workspaceTabs.filter((w) => w.key === 'moderate' || w.key === 'tables'),
+);
 </script>
 
 <template>
@@ -569,9 +577,9 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
           </div>
         </div>
 
-        <nav v-if="isSuper" aria-label="Admin sections" class="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2.5">
+        <nav aria-label="Admin sections" class="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2.5">
           <button
-            v-for="w in workspaceTabs"
+            v-for="w in visibleWorkspaceTabs"
             :key="w.key"
             type="button"
             class="min-h-9 shrink-0 rounded-lg px-3.5 text-sm font-medium transition"
@@ -718,8 +726,9 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
         />
 
         <TablesQrPanel
-          v-else-if="section === 'tables' && isSuper"
+          v-else-if="section === 'tables'"
           :tables="tables"
+          :can-create="isSuper"
           :creating-tables="creatingTables"
           :create-feedback="createTablesFeedback"
           :table-busy="tableBusy"

@@ -6,6 +6,7 @@ import { attachDialogLightDismiss } from '../../lib/dialog';
 
 const props = defineProps<{
   tables: AdminTable[];
+  canCreate: boolean;
   creatingTables: boolean;
   createFeedback: { ok: boolean; text: string } | null;
   tableBusy: Record<number, boolean>;
@@ -130,8 +131,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex flex-col gap-4">
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <section class="rounded-2xl border border-[var(--adm-border)] bg-[var(--adm-surface)] p-5 shadow-xs">
+    <div v-if="canCreate || tables.length > 0" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <section v-if="canCreate" class="rounded-2xl border border-[var(--adm-border)] bg-[var(--adm-surface)] p-5 shadow-xs">
         <h2 class="text-base font-semibold tracking-tight">Add tables</h2>
         <p class="mt-1 text-xs leading-relaxed text-[var(--adm-muted)]">
           Generate new seating tables with unique QR codes. Existing QR cards never change.
@@ -169,7 +170,8 @@ onBeforeUnmount(() => {
 
       <section
         v-if="tables.length > 0"
-        class="rounded-2xl border border-[var(--adm-border)] bg-[var(--adm-surface)] p-5 shadow-xs lg:col-span-2"
+        class="rounded-2xl border border-[var(--adm-border)] bg-[var(--adm-surface)] p-5 shadow-xs"
+        :class="canCreate ? 'lg:col-span-2' : 'lg:col-span-3'"
       >
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -273,6 +275,13 @@ onBeforeUnmount(() => {
         </details>
       </section>
     </div>
+
+    <section
+      v-if="tables.length === 0 && !canCreate"
+      class="rounded-2xl border border-dashed border-[var(--adm-border)] bg-[var(--adm-surface)] px-5 py-10 text-center text-sm text-[var(--adm-muted)]"
+    >
+      No tables have been created yet. Ask the couple to add tables first.
+    </section>
 
     <section
       v-if="tables.length > 0"

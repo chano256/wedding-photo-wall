@@ -235,26 +235,34 @@ export function adminRoutes({
         return fail(c, 429, 'locked_out', 'Too many wrong attempts. Please wait a minute and try again.', { retryAfterSeconds });
       }
 
-      const username = parsed.data.username?.trim().toLowerCase() ?? '';
+      const username = (parsed.data.username?.trim().toLowerCase() ?? '').replace(/^@+/, '');
       let sessionUser: AdminSessionUser | null = null;
+      let accountDisabled = false;
 
       if (!username || username === 'couple') {
         if (safeEqual(parsed.data.passcode, passcode)) {
           const superRow = findUserById(db, SUPER_USER_ID);
-          if (superRow && superRow.disabled_at === null) {
-            sessionUser = toSessionUser(superRow);
+          if (superRow) {
+            if (superRow.disabled_at !== null) accountDisabled = true;
+            else sessionUser = toSessionUser(superRow);
           }
         }
       } else {
         const row = findUserByUsername(db, username);
-        if (
-          row &&
-          row.role === 'moderator' &&
-          row.disabled_at === null &&
-          verifyPassword(parsed.data.passcode, row.password_hash)
-        ) {
-          sessionUser = toSessionUser(row);
+        if (row && row.role === 'moderator' && verifyPassword(parsed.data.passcode, row.password_hash)) {
+          if (row.disabled_at !== null) accountDisabled = true;
+          else sessionUser = toSessionUser(row);
         }
+      }
+
+      if (accountDisabled) {
+        logger.warn({ username: username || 'couple' }, 'admin login refused: account disabled');
+        return fail(
+          c,
+          403,
+          'account_disabled',
+          'This account has been disabled.',
+        );
       }
 
       if (!sessionUser) {
@@ -295,8 +303,8 @@ export function adminRoutes({
   for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*', '/metrics', '/metrics/*', '/tables', '/tables/*', '/users', '/users/*'])
     app.use(path, requireAdmin, requireJson);
 
-  // Setup, featured media, tables, and user management belong exclusively to the couple (super admin).
-  for (const path of ['/featured', '/featured/*', '/tables', '/tables/*', '/users', '/users/*'])
+  // Featured media, table creation, and user management belong exclusively to the couple (super admin).
+  for (const path of ['/featured', '/featured/*', '/users', '/users/*'])
     app.use(path, requireSuper);
 
   const toItem = async (r: MediaRow, publicEndpoint: string | undefined): Promise<AdminMediaItem> => ({
@@ -706,7 +714,7 @@ export function adminRoutes({
 
   app.get('/tables', (c) => c.json<AdminTableList>({ tables: listTables(db) }));
 
-  app.post('/tables', async (c) => {
+  app.post('/tables', requireSuper, async (c) => {
     const body = await readJson(c);
     if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
     const parsed = tableCreateSchema.safeParse(body.value);

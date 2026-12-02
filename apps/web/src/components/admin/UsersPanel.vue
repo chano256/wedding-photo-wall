@@ -99,8 +99,8 @@ onBeforeUnmount(() => {
     <section class="rounded-2xl border border-[var(--adm-border)] bg-[var(--adm-surface)] p-5 shadow-xs">
       <h2 class="text-base font-semibold tracking-tight">Add moderator</h2>
       <p class="mt-1 text-xs leading-relaxed text-[var(--adm-muted)]">
-        Moderators can approve or hide uploads and skip venue screens. Only the Couple can pause uploads, manage
-        tables, or change settings.
+        Moderators can approve or hide uploads, skip venue screens, and manage table names &amp; QR codes. Only the
+        Couple can create tables, upload featured media, pause uploads, or change settings.
       </p>
 
       <form class="mt-4 flex flex-col gap-3" @submit.prevent="onCreate">
