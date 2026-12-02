@@ -15,7 +15,8 @@
     "storage:init": "tsx --env-file-if-exists=../../.env src/scripts/storage-init.ts",
     "storage:smoke": "tsx --env-file-if-exists=../../.env src/scripts/storage-smoke.ts",
     "seed:tables": "tsx --env-file-if-exists=../../.env src/scripts/seed-tables.ts",
-    "media:list": "tsx --env-file-if-exists=../../.env src/scripts/media-list.ts"
+    "media:list": "tsx --env-file-if-exists=../../.env src/scripts/media-list.ts",
+    "db:backup": "tsx --env-file-if-exists=../../.env src/scripts/db-backup.ts"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

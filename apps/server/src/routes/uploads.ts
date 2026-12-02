@@ -1,13 +1,14 @@
 import { uploadInitSchema } from '@wedding/shared';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { clientIpFromRequest } from '../client-ip';
 import type { DB } from '../db';
 import { commitDevice, readDeviceId, resolveDevice } from '../device';
 import { fail } from '../http';
 import { MEDIA_ID_PATTERN, newDeviceId, newMediaId } from '../ids';
 import { publicEndpointFromRequest } from '../public-endpoint';
 import type { Logger } from '../logger';
-import { SlidingWindowLimiter } from '../rate-limit';
+import { KeyedSlidingWindowLimiter, SlidingWindowLimiter } from '../rate-limit';
 import { readSettings } from '../settings';
 import type { Storage } from '../storage';
 import { completeUploadedMedia, rawObjectKey, type CompletableMediaRow } from '../upload-complete';
@@ -19,6 +20,8 @@ export interface RateLimit {
 export interface UploadLimits {
   /** Per anonymous device, counted from the media table (survives restarts). */
   perDevice: RateLimit;
+  /** Per client IP when running behind a trusted reverse proxy (generous ceiling for shared venue NAT). */
+  perIp?: RateLimit;
   /** Across all devices, in memory. Safety net against a runaway or hostile client. */
   global: RateLimit;
 }
@@ -29,6 +32,7 @@ export interface UploadLimits {
  */
 export const DEFAULT_UPLOAD_LIMITS: UploadLimits = {
   perDevice: { max: 60, windowMs: 10 * 60_000 },
+  perIp: { max: 300, windowMs: 60_000 },
   global: { max: 600, windowMs: 60_000 },
 };
 
@@ -37,6 +41,8 @@ export interface UploadOptions {
   newMediaId: () => string;
   newDeviceId: () => string;
   limits: UploadLimits;
+  /** Trust CF-Connecting-IP / X-Forwarded-For / X-Real-IP headers for per-IP ceiling. */
+  trustProxy?: boolean;
   /** Build storage links from the browser's own host on this port (development; see public-endpoint.ts). */
   publicStoragePort?: number;
 }
@@ -53,6 +59,8 @@ export function uploadRoutes(deps: UploadDeps) {
   const makeMediaId = deps.newMediaId ?? (() => newMediaId(now()));
   const makeDeviceId = deps.newDeviceId ?? newDeviceId;
   const limits = deps.limits ?? DEFAULT_UPLOAD_LIMITS;
+  const trustProxy = deps.trustProxy ?? false;
+  const perIpLimiter = limits.perIp ? new KeyedSlidingWindowLimiter(limits.perIp.max, limits.perIp.windowMs) : null;
   const globalLimiter = new SlidingWindowLimiter(limits.global.max, limits.global.windowMs);
 
   const app = new Hono();
@@ -118,6 +126,17 @@ export function uploadRoutes(deps: UploadDeps) {
       if (usage.n >= limits.perDevice.max) {
         const retryAfterMs = (usage.oldest ?? t) + limits.perDevice.windowMs - t;
         return tooManyRequests(c, retryAfterMs);
+      }
+
+      if (trustProxy && perIpLimiter) {
+        const clientIp = clientIpFromRequest(c, true);
+        if (clientIp) {
+          const perIp = perIpLimiter.tryAcquire(clientIp, t);
+          if (!perIp.ok) {
+            logger.warn({ clientIp }, 'upload init refused: per-IP rate limit exceeded');
+            return tooManyRequests(c, perIp.retryAfterMs);
+          }
+        }
       }
 
       const global = globalLimiter.tryAcquire(t);

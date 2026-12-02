@@ -180,8 +180,8 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 | 3 | Admin moderation and featured media | Approve/hide/pause, featured uploads, pinning, loop settings work | **Done** |
 | 4 | Display loop | Multi-screen interleaved loop & admin Next/Hide panel run smoothly | **Done** (real venue screen test pending) |
 | 5 | Video pipeline | iPhone clip transcoded to H.264 720p + poster & plays on display | **Code done** (local `ffmpeg` e2e & real iPhone HEVC test pending) |
-| 6 | Hardening and backups | Stale upload cleanup, SQLite `.backup` + S3 backup, rate limits, Sentry | **Next** |
-| 7 | Local load and chaos testing | All acceptance criteria met | Not started |
+| 6 | Hardening and backups | Stale upload cleanup, SQLite `.backup` + S3 backup, rate limits, Sentry | **Done** |
+| 7 | Local load and chaos testing | All acceptance criteria met | **Next** |
 | 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain | Not started |
 | 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | Not started |
 | 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | Not started |

@@ -27,6 +27,60 @@ export class SlidingWindowLimiter {
 }
 
 /**
+ * Bounded per-key sliding window limiter (for example, client IP ceiling behind a trusted proxy).
+ * Idle keys are pruned when capacity is reached so memory remains bounded.
+ */
+export class KeyedSlidingWindowLimiter {
+  private readonly entries = new Map<string, { limiter: SlidingWindowLimiter; lastSeen: number }>();
+
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+    private readonly maxKeys = 2000,
+  ) {}
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  tryAcquire(key: string, now: number): Acquire {
+    let entry = this.entries.get(key);
+    if (!entry) {
+      if (this.entries.size >= this.maxKeys) {
+        this.prune(now);
+      }
+      entry = { limiter: new SlidingWindowLimiter(this.max, this.windowMs), lastSeen: now };
+      this.entries.set(key, entry);
+    } else {
+      entry.lastSeen = now;
+    }
+    return entry.limiter.tryAcquire(now);
+  }
+
+  private prune(now: number): void {
+    for (const [key, entry] of this.entries) {
+      if (now - entry.lastSeen >= this.windowMs) {
+        this.entries.delete(key);
+      }
+    }
+    if (this.entries.size < this.maxKeys) return;
+
+    // Still at cap: evict the least recently seen entry.
+    let oldestKey: string | undefined;
+    let oldestSeen = Infinity;
+    for (const [key, entry] of this.entries) {
+      if (entry.lastSeen < oldestSeen) {
+        oldestSeen = entry.lastSeen;
+        oldestKey = key;
+      }
+    }
+    if (oldestKey !== undefined) {
+      this.entries.delete(oldestKey);
+    }
+  }
+}
+
+/**
  * Counts failures (for example wrong passcodes). After `maxFailures` within `windowMs` it locks
  * for `lockMs`, then starts counting again from zero. Attempts made while locked are refused
  * without being counted, so a flood cannot extend the lock. A success clears the slate.

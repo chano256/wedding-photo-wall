@@ -52,6 +52,14 @@ services:
       # Admin area: off unless a passcode (12+ characters) is set (see .env.example)
       ADMIN_PASSCODE: ${ADMIN_PASSCODE:-}
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+      # Hardening & backups
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      STALE_UPLOAD_MINUTES: ${STALE_UPLOAD_MINUTES:-30}
+      BACKUP_INTERVAL_MINUTES: ${BACKUP_INTERVAL_MINUTES:-5}
+      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-12}
+      BACKUP_UPLOAD_TO_S3: ${BACKUP_UPLOAD_TO_S3:-false}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
     ports:
       - "3000:3000"
     volumes:

@@ -26,6 +26,7 @@ export interface VideoWorkerOptions {
   maxAttempts?: number;
   retryDelayMs?: (attempt: number) => number;
   tempDir?: string;
+  onError?: (error: unknown, context: Record<string, unknown>) => void;
 }
 
 export interface VideoWorker {
@@ -60,6 +61,7 @@ export function createVideoWorker(options: VideoWorkerOptions): VideoWorker {
     maxAttempts = DEFAULT_MAX_ATTEMPTS,
     retryDelayMs = (attempt) => attempt * 5_000,
     tempDir = os.tmpdir(),
+    onError,
   } = options;
 
   let running = false;
@@ -257,6 +259,7 @@ export function createVideoWorker(options: VideoWorkerOptions): VideoWorker {
           { jobId: job.id, mediaId: media.id, attempt: job.attempts, error: msg },
           'video job failed permanently',
         );
+        onError?.(error, { jobId: job.id, mediaId: media.id, attempts: job.attempts });
       }
     } finally {
       await fs.rm(workDir, { recursive: true, force: true }).catch((cleanupError) => {
@@ -294,6 +297,7 @@ export function createVideoWorker(options: VideoWorkerOptions): VideoWorker {
             if (!worked) await waitPoll();
           } catch (error) {
             logger.error({ error: errorMessage(error) }, 'unexpected error in video worker loop');
+            onError?.(error, { source: 'video_worker_loop' });
             if (!running) break;
             await waitPoll();
           }

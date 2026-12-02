@@ -13,6 +13,7 @@ const T0 = 1_800_000_000_000;
 
 interface Setup {
   limits?: UploadLimits;
+  trustProxy?: boolean;
 }
 
 function setup(options: Setup = {}) {
@@ -21,7 +22,7 @@ function setup(options: Setup = {}) {
   const clock = { now: T0 };
   const tableCode = seedTables(db, { count: 1 }).created[0]!.code;
   const app = createApp({
-    config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test' },
+    config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test', TRUST_PROXY: options.trustProxy },
     db,
     storage,
     logger,
@@ -211,6 +212,32 @@ describe('POST /api/uploads/init', () => {
       const cookie = t.cookieOf(await t.post('/api/uploads/init', t.photoInit))!;
       for (let i = 0; i < 5; i++) expect((await t.post('/api/uploads/init', t.photoInit, cookie)).status).toBe(429);
       expect((await t.post('/api/uploads/init', t.photoInit)).status).toBe(201); // second global slot still free
+    });
+
+    it('enforces a per-IP ceiling across devices only when trustProxy is enabled', async () => {
+      const limits: UploadLimits = {
+        perDevice: { max: 100, windowMs: 60_000 },
+        perIp: { max: 2, windowMs: 60_000 },
+        global: { max: 100, windowMs: 60_000 },
+      };
+
+      const untrusted = setup({ limits, trustProxy: false });
+      for (let i = 0; i < 4; i++) {
+        expect(
+          (await untrusted.post('/api/uploads/init', untrusted.photoInit, undefined, { 'cf-connecting-ip': '203.0.113.5' }))
+            .status,
+        ).toBe(201);
+      }
+
+      const trusted = setup({ limits, trustProxy: true });
+      expect((await trusted.post('/api/uploads/init', trusted.photoInit, undefined, { 'cf-connecting-ip': '203.0.113.5' })).status).toBe(201);
+      expect((await trusted.post('/api/uploads/init', trusted.photoInit, undefined, { 'x-forwarded-for': '203.0.113.5, 10.0.0.1' })).status).toBe(201);
+      const blocked = await trusted.post('/api/uploads/init', trusted.photoInit, undefined, { 'cf-connecting-ip': '203.0.113.5' });
+      expect(blocked.status).toBe(429);
+      expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+
+      // A different IP is unaffected.
+      expect((await trusted.post('/api/uploads/init', trusted.photoInit, undefined, { 'x-forwarded-for': '203.0.113.9' })).status).toBe(201);
     });
   });
 });

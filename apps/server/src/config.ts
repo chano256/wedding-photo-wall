@@ -1,10 +1,16 @@
 import { z } from 'zod';
+import { isValidSentryDsn } from './sentry';
 
 const bool = (fallback: 'true' | 'false') =>
   z
     .enum(['true', 'false', '1', '0'])
     .default(fallback)
     .transform((v) => v === 'true' || v === '1');
+
+const optionalString = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.string().min(1).optional(),
+);
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -45,6 +51,23 @@ const schema = z.object({
 
   PRESIGN_PUT_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   PRESIGN_GET_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(21600),
+
+  /** Trust Cloudflare / reverse-proxy headers for per-IP rate limiting in production. */
+  TRUST_PROXY: bool('false'),
+  /** Expire abandoned `uploading` rows and delete orphaned objects after this many minutes. */
+  STALE_UPLOAD_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
+  /** Directory for SQLite `.backup` snapshots; defaults to `<dirname(DATABASE_PATH)>/backups`. */
+  BACKUP_DIR: optionalString,
+  /** How often to back up SQLite (`0` disables scheduled backups). */
+  BACKUP_INTERVAL_MINUTES: z.coerce.number().int().min(0).max(1440).default(5),
+  BACKUP_RETENTION_COUNT: z.coerce.number().int().min(1).max(200).default(12),
+  BACKUP_UPLOAD_TO_S3: bool('false'),
+
+  SENTRY_DSN: optionalString.refine(
+    (v) => !v || isValidSentryDsn(v),
+    'must be a valid Sentry DSN (https://<key>@<host>/<projectId>)',
+  ),
+  SENTRY_ENVIRONMENT: optionalString,
 
   APP_VERSION: z.string().default('dev'),
 });

@@ -12,10 +12,11 @@ import { displayRoutes } from './routes/display';
 import { healthRoutes } from './routes/health';
 import { tableRoutes } from './routes/tables';
 import { uploadRoutes, type UploadOptions } from './routes/uploads';
+import type { ErrorReporter } from './sentry';
 import type { Storage } from './storage';
 
 export interface AppDeps {
-  config: Pick<Config, 'WEB_DIST_DIR' | 'APP_VERSION'>;
+  config: Pick<Config, 'WEB_DIST_DIR' | 'APP_VERSION'> & Partial<Pick<Config, 'TRUST_PROXY'>>;
   db: DB;
   storage: Storage;
   logger: Logger;
@@ -28,6 +29,8 @@ export interface AppDeps {
   clock?: () => number;
   /** Development: build storage links from the browser's own host on this port. */
   publicStoragePort?: number;
+  /** Optional error reporter (Sentry) for unhandled route errors. */
+  errorReporter?: ErrorReporter;
 }
 
 export function createApp({
@@ -40,12 +43,17 @@ export function createApp({
   admin = { enabled: false },
   clock,
   publicStoragePort,
+  errorReporter,
 }: AppDeps) {
   const app = new Hono();
 
   app.use('*', async (c, next) => {
     const start = performance.now();
     await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Referrer-Policy', 'same-origin');
+    c.header('Permissions-Policy', 'geolocation=(), microphone=()');
     if (c.req.path === '/api/health/live') return;
     const fields = {
       method: c.req.method,
@@ -59,6 +67,7 @@ export function createApp({
 
   app.onError((err, c) => {
     logger.error({ err }, 'unhandled error');
+    void errorReporter?.captureException(err, { method: c.req.method, path: c.req.path });
     return c.json({ error: 'internal_error' }, 500);
   });
 
@@ -68,7 +77,10 @@ export function createApp({
   const displayState = new DisplayState();
   app.route('/api/display', displayRoutes({ db, storage, state: displayState, now: clock, publicStoragePort }));
   app.route('/api/admin', adminRoutes({ db, storage, logger, admin, now: clock, publicStoragePort, displayState }));
-  app.route('/api/uploads', uploadRoutes({ db, storage, logger, publicStoragePort, ...uploads }));
+  app.route(
+    '/api/uploads',
+    uploadRoutes({ db, storage, logger, publicStoragePort, trustProxy: config.TRUST_PROXY, ...uploads }),
+  );
 
   // Anything else under /api is a JSON 404 (never the SPA shell).
   app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));

@@ -7,6 +7,7 @@ export default defineConfig({
     index: 'src/index.ts',
     'seed-tables': 'src/scripts/seed-tables.ts',
     'media-list': 'src/scripts/media-list.ts',
+    'db-backup': 'src/scripts/db-backup.ts',
   },
   format: ['esm'],
   target: 'node22',
