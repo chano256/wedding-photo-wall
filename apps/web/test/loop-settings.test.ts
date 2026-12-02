@@ -1,8 +1,8 @@
-import { LIMITS } from '@wedding/shared';
+import { DEFAULT_THEME_ACCENT, LIMITS } from '@wedding/shared';
 import { describe, expect, it } from 'vitest';
 import { validateLoopSettings } from '../src/lib/loop-settings';
 
-const current = { uploadsPaused: false, featuredEveryN: 4, photoSeconds: 8 };
+const current = { uploadsPaused: false, featuredEveryN: 4, photoSeconds: 8, themeAccent: DEFAULT_THEME_ACCENT };
 
 describe('validateLoopSettings', () => {
   it('returns only changed fields when valid', () => {

@@ -1,3 +1,4 @@
+import { DEFAULT_THEME_ACCENT, normalizeHexColor } from '@wedding/shared';
 import QRCode from 'qrcode';
 import { buildTableUrl, type TableRow } from './tables';
 
@@ -25,6 +26,7 @@ export interface QrCardOptions {
   paper?: QrCardPaper;
   layout?: QrCardLayout;
   wifi?: WifiConfig;
+  themeAccent?: string;
 }
 
 const CARDS_PER_SHEET: Record<QrCardLayout, number> = {
@@ -119,6 +121,7 @@ export async function renderQrCardsHtml(opts: QrCardOptions): Promise<string> {
   const layout: QrCardLayout = opts.layout ?? '4up';
   const title = opts.title?.trim() || DEFAULT_TITLE;
   const subtitle = opts.subtitle?.trim() || DEFAULT_SUBTITLE;
+  const themeAccent = normalizeHexColor(opts.themeAccent, DEFAULT_THEME_ACCENT);
 
   const wifiSvg = opts.wifi ? await renderQrSvg(buildWifiQrPayload(opts.wifi)) : null;
   const wifiHtml = opts.wifi && wifiSvg ? buildWifiStripHtml(opts.wifi, wifiSvg) : '';
@@ -170,6 +173,12 @@ export async function renderQrCardsHtml(opts: QrCardOptions): Promise<string> {
 
     *, *::before, *::after {
       box-sizing: border-box;
+    }
+
+    :root {
+      --card-accent: ${themeAccent};
+      --card-accent-tint: color-mix(in srgb, ${themeAccent} 10%, #ffffff);
+      --card-accent-border: color-mix(in srgb, ${themeAccent} 45%, #ffffff);
     }
 
     body {
@@ -247,7 +256,8 @@ export async function renderQrCardsHtml(opts: QrCardOptions): Promise<string> {
     }
 
     .card {
-      border: 1px dashed #b9afa4;
+      border: 1px dashed var(--card-accent-border);
+      border-top: 3px solid var(--card-accent);
       border-radius: 10px;
       padding: 5mm;
       display: flex;
@@ -270,15 +280,15 @@ export async function renderQrCardsHtml(opts: QrCardOptions): Promise<string> {
     .table-badge {
       display: inline-block;
       padding: 3px 12px;
-      border: 1px solid #8a7866;
+      border: 1px solid var(--card-accent);
       border-radius: 999px;
       font-family: system-ui, -apple-system, sans-serif;
       font-size: 11pt;
       font-weight: 700;
       letter-spacing: 0.04em;
       text-transform: uppercase;
-      color: #524438;
-      background: #f8f4ee;
+      color: var(--card-accent);
+      background: var(--card-accent-tint);
     }
 
     .card--1up .table-badge {
@@ -402,7 +412,7 @@ export async function renderQrCardsHtml(opts: QrCardOptions): Promise<string> {
       text-transform: uppercase;
       letter-spacing: 0.04em;
       font-size: 7.5pt;
-      color: #6b5b4b;
+      color: var(--card-accent);
     }
 
     @media print {

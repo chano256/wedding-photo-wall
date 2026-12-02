@@ -25,7 +25,12 @@ export function tableRoutes({ db, newDeviceId }: { db: DB; newDeviceId?: () => s
     // starts. Without this, two uploads started at the same moment would each get a different
     // device id and only one would be able to finish.
     commitDevice(c, resolveDevice(c, newDeviceId));
-    const info: TableInfo = { label: row.label, uploadsPaused: readSettings(db).uploadsPaused };
+    const settings = readSettings(db);
+    const info: TableInfo = {
+      label: row.label,
+      uploadsPaused: settings.uploadsPaused,
+      themeAccent: settings.themeAccent,
+    };
     return c.json(info);
   });
 

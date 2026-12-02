@@ -1,11 +1,16 @@
 import { z } from 'zod';
-import { ALLOWED_CONTENT_TYPES, LIMITS, MEDIA_KINDS, type MediaKind } from './constants';
+import { ALLOWED_CONTENT_TYPES, HEX_COLOR_PATTERN, LIMITS, MEDIA_KINDS, type MediaKind } from './constants';
 
 export const settingsPatchSchema = z
   .object({
     uploadsPaused: z.boolean(),
     featuredEveryN: z.number().int().min(LIMITS.featuredEveryNMin).max(LIMITS.featuredEveryNMax),
     photoSeconds: z.number().int().min(LIMITS.photoSecondsMin).max(LIMITS.photoSecondsMax),
+    themeAccent: z
+      .string()
+      .trim()
+      .regex(HEX_COLOR_PATTERN, 'Enter a 6-digit hex color like #8c6642')
+      .transform((s) => s.toLowerCase()),
   })
   .partial()
   .strict();

@@ -16,6 +16,7 @@ export interface ApiErrorBody {
 export interface TableInfo {
   label: string;
   uploadsPaused: boolean;
+  themeAccent: string;
 }
 
 /** POST /api/uploads/init -> 201 */
@@ -132,6 +133,7 @@ export interface AppSettings {
   uploadsPaused: boolean;
   featuredEveryN: number;
   photoSeconds: number;
+  themeAccent: string;
 }
 
 /* ---------------------------------- venue display ---------------------------------- */
@@ -166,6 +168,8 @@ export interface DisplayPlaylist {
   skip: number;
   /** Total approved guest items (used for the periodic collage memory counter). */
   totalGuestCount?: number;
+  /** Couple-selected wedding theme accent hex color. */
+  themeAccent?: string;
 }
 
 /** A screen that polled recently, as listed to the admin by GET /api/admin/display. */

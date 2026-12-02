@@ -24,6 +24,8 @@ export interface DisplayPlayerDeps {
   /** Optional hook to render a periodic photo stack collage. */
   onCollage?(collage: CollageSlide | null): void;
   onOnline(online: boolean): void;
+  /** Optional hook to receive the couple's wedding theme accent color. */
+  onThemeAccent?(accent: string): void;
   /** Tell the server what is on screen right now (best effort; failures are ignored). */
   report?(screen: string, current: string | null): void;
   /** Start downloading files that will play soon. */
@@ -87,6 +89,7 @@ export class DisplayPlayer {
       this.playlist = playlist;
       this.failures = 0;
       this.setOnline(true);
+      if (playlist.themeAccent) this.deps.onThemeAccent?.(playlist.themeAccent);
 
       const skipped = this.lastSkip !== null && playlist.skip !== this.lastSkip;
       this.lastSkip = playlist.skip;

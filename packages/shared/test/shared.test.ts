@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { bulkModerationSchema, featuredInitSchema, LIMITS, settingsPatchSchema, uploadInitSchema } from '../src/index';
+import {
+  bulkModerationSchema,
+  contrastInkForHex,
+  DEFAULT_THEME_ACCENT,
+  featuredInitSchema,
+  LIMITS,
+  normalizeHexColor,
+  settingsPatchSchema,
+  THEME_PRESETS,
+  uploadInitSchema,
+} from '../src/index';
 
 describe('uploadInitSchema', () => {
   const base = { tableCode: 'tbl-0007', kind: 'photo', contentType: 'image/jpeg', sizeBytes: 500_000 } as const;
@@ -37,12 +47,31 @@ describe('uploadInitSchema', () => {
 });
 
 describe('settingsPatchSchema', () => {
-  it('accepts partial updates', () => {
+  it('accepts partial updates including normalized hex themeAccent', () => {
     expect(settingsPatchSchema.safeParse({ uploadsPaused: true }).success).toBe(true);
+    expect(settingsPatchSchema.parse({ themeAccent: ' #7A263A ' })).toEqual({ themeAccent: '#7a263a' });
   });
-  it('rejects unknown keys and out-of-range values', () => {
+  it('rejects unknown keys, invalid colors, and out-of-range values', () => {
     expect(settingsPatchSchema.safeParse({ nope: 1 }).success).toBe(false);
     expect(settingsPatchSchema.safeParse({ featuredEveryN: 0 }).success).toBe(false);
+    expect(settingsPatchSchema.safeParse({ themeAccent: 'red' }).success).toBe(false);
+    expect(settingsPatchSchema.safeParse({ themeAccent: '#fff' }).success).toBe(false);
+  });
+});
+
+describe('theme helpers', () => {
+  it('normalizes valid hex colors and falls back to the brand default', () => {
+    expect(THEME_PRESETS[0]?.accent).toBe(DEFAULT_THEME_ACCENT);
+    expect(normalizeHexColor(' #243B6B ')).toBe('#243b6b');
+    expect(normalizeHexColor('not-a-color')).toBe(DEFAULT_THEME_ACCENT);
+    expect(normalizeHexColor(null)).toBe(DEFAULT_THEME_ACCENT);
+  });
+
+  it('picks high-contrast button ink for dark and light accents', () => {
+    expect(contrastInkForHex('#243b6b')).toBe('#ffffff');
+    expect(contrastInkForHex('#7a263a')).toBe('#ffffff');
+    expect(contrastInkForHex('#f6e27f')).toBe('#1c1917');
+    expect(contrastInkForHex('#f8d7da')).toBe('#1c1917');
   });
 });
 

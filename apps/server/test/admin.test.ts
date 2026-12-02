@@ -418,16 +418,33 @@ describe('settings', () => {
       uploadsPaused: false,
       featuredEveryN: Number(DEFAULT_SETTINGS.featured_every_n),
       photoSeconds: Number(DEFAULT_SETTINGS.photo_seconds),
+      themeAccent: DEFAULT_SETTINGS.theme_accent,
     });
-    const res = await t.send('PATCH', '/api/admin/settings', { body: { uploadsPaused: true, photoSeconds: 12 }, cookie });
-    expect(await res.json()).toMatchObject({ uploadsPaused: true, photoSeconds: 12 });
-    expect(await (await t.send('GET', '/api/admin/settings', { cookie })).json()).toMatchObject({ uploadsPaused: true, photoSeconds: 12 });
+    const res = await t.send('PATCH', '/api/admin/settings', {
+      body: { uploadsPaused: true, photoSeconds: 12, themeAccent: '#7A263A' },
+      cookie,
+    });
+    expect(await res.json()).toMatchObject({ uploadsPaused: true, photoSeconds: 12, themeAccent: '#7a263a' });
+    expect(await (await t.send('GET', '/api/admin/settings', { cookie })).json()).toMatchObject({
+      uploadsPaused: true,
+      photoSeconds: 12,
+      themeAccent: '#7a263a',
+    });
   });
 
   it('rejects unknown keys, wrong types and out-of-range values', async () => {
     const t = setup();
     const cookie = await t.login();
-    for (const body of [{ nope: 1 }, { autoApprovePhotos: true }, { uploadsPaused: 'yes' }, { featuredEveryN: 0 }, { photoSeconds: 999 }, { featuredEveryN: 2.5 }]) {
+    for (const body of [
+      { nope: 1 },
+      { autoApprovePhotos: true },
+      { uploadsPaused: 'yes' },
+      { featuredEveryN: 0 },
+      { photoSeconds: 999 },
+      { featuredEveryN: 2.5 },
+      { themeAccent: 'burgundy' },
+      { themeAccent: '#fff' },
+    ]) {
       const res = await t.send('PATCH', '/api/admin/settings', { body, cookie });
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toBe('invalid_request');

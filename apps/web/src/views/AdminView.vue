@@ -31,27 +31,6 @@ import { ApiError } from '../lib/errors';
 
 type Phase = 'checking' | 'disabled' | 'login' | 'ready';
 type WorkspaceSection = 'moderate' | 'featured' | 'tables' | 'users' | 'settings';
-type StudioTheme = 'light' | 'dark';
-
-const THEME_STORAGE_KEY = 'wedding-admin-theme';
-
-function loadStoredTheme(): StudioTheme {
-  try {
-    return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
-  } catch {
-    return 'light';
-  }
-}
-
-const theme = ref<StudioTheme>(loadStoredTheme());
-function toggleTheme() {
-  theme.value = theme.value === 'light' ? 'dark' : 'light';
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, theme.value);
-  } catch {
-    /* ignore storage errors in private mode */
-  }
-}
 
 const phase = ref<Phase>('checking');
 const currentUser = ref<AdminSessionUser | null>(null);
@@ -315,6 +294,8 @@ async function togglePause() {
   }
 }
 
+const themeSaveStatus = ref('');
+
 async function saveLoopSettings(patch: SettingsPatch) {
   if (!settings.value || settingsBusy.value || !isSuper.value) return;
   settingsBusy.value = true;
@@ -322,6 +303,20 @@ async function saveLoopSettings(patch: SettingsPatch) {
   try {
     settings.value = await adminApi.patchSettings(patch);
     loopSaveStatus.value = 'Loop settings saved.';
+  } catch (e) {
+    handleFailure(e);
+  } finally {
+    settingsBusy.value = false;
+  }
+}
+
+async function saveThemeAccent(themeAccent: string) {
+  if (!settings.value || settingsBusy.value || !isSuper.value) return;
+  settingsBusy.value = true;
+  themeSaveStatus.value = '';
+  try {
+    settings.value = await adminApi.patchSettings({ themeAccent });
+    themeSaveStatus.value = 'Wedding theme saved.';
   } catch (e) {
     handleFailure(e);
   } finally {
@@ -480,7 +475,7 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
 </script>
 
 <template>
-  <div class="admin-studio min-h-full" :data-theme="theme">
+  <div class="admin-studio min-h-full">
     <div v-if="phase === 'checking'" class="flex min-h-full items-center justify-center p-6">
       <p class="text-sm font-medium text-[var(--adm-muted)]" role="status">Loading…</p>
     </div>
@@ -534,38 +529,6 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
             >
               Uploads paused
             </span>
-
-            <button
-              type="button"
-              class="flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] px-2.5 text-xs font-medium text-[var(--adm-muted)] transition hover:bg-[var(--adm-surface-alt)] hover:text-[var(--adm-ink)]"
-              :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to venue dark mode'"
-              :title="theme === 'dark' ? 'Light studio mode' : 'Venue dark mode'"
-              @click="toggleTheme"
-            >
-              <svg
-                v-if="theme === 'dark'"
-                viewBox="0 0 24 24"
-                class="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="4" />
-                <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
-              </svg>
-              <svg
-                v-else
-                viewBox="0 0 24 24"
-                class="h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                aria-hidden="true"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
-              </svg>
-            </button>
 
             <button
               type="button"
@@ -731,9 +694,12 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
           :settings="settings"
           :busy="settingsBusy"
           :save-status="loopSaveStatus"
+          :theme-save-status="themeSaveStatus"
           @toggle-pause="togglePause"
           @save-loop="saveLoopSettings"
+          @save-theme="saveThemeAccent"
           @clear-status="loopSaveStatus = ''"
+          @clear-theme-status="themeSaveStatus = ''"
         />
       </main>
     </template>

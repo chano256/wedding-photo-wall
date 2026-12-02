@@ -9,6 +9,7 @@ describe('readSettings', () => {
       uploadsPaused: false,
       featuredEveryN: Number(DEFAULT_SETTINGS.featured_every_n),
       photoSeconds: Number(DEFAULT_SETTINGS.photo_seconds),
+      themeAccent: DEFAULT_SETTINGS.theme_accent,
     });
   });
 
@@ -16,22 +17,33 @@ describe('readSettings', () => {
     const db = freshDb();
     db.prepare("UPDATE settings SET value = 'true' WHERE key = 'uploads_paused'").run();
     db.prepare("UPDATE settings SET value = '6' WHERE key = 'featured_every_n'").run();
-    expect(readSettings(db)).toMatchObject({ uploadsPaused: true, featuredEveryN: 6 });
+    db.prepare("UPDATE settings SET value = '#7A263A' WHERE key = 'theme_accent'").run();
+    expect(readSettings(db)).toMatchObject({ uploadsPaused: true, featuredEveryN: 6, themeAccent: '#7a263a' });
   });
 
   it('falls back to defaults for missing or malformed rows', () => {
     const db = freshDb();
     db.prepare("DELETE FROM settings WHERE key = 'uploads_paused'").run();
     db.prepare("UPDATE settings SET value = 'banana' WHERE key = 'photo_seconds'").run();
-    expect(readSettings(db)).toMatchObject({ uploadsPaused: false, photoSeconds: 8 });
+    db.prepare("UPDATE settings SET value = 'not-a-hex' WHERE key = 'theme_accent'").run();
+    expect(readSettings(db)).toMatchObject({
+      uploadsPaused: false,
+      photoSeconds: 8,
+      themeAccent: DEFAULT_SETTINGS.theme_accent,
+    });
   });
 });
 
 describe('writeSettings', () => {
   it('updates only the given settings and returns the new state', () => {
     const db = freshDb();
-    const result = writeSettings(db, { uploadsPaused: true, featuredEveryN: 7 });
-    expect(result).toMatchObject({ uploadsPaused: true, featuredEveryN: 7, photoSeconds: 8 });
+    const result = writeSettings(db, { uploadsPaused: true, featuredEveryN: 7, themeAccent: '#243b6b' });
+    expect(result).toMatchObject({
+      uploadsPaused: true,
+      featuredEveryN: 7,
+      photoSeconds: 8,
+      themeAccent: '#243b6b',
+    });
     expect(readSettings(db)).toEqual(result);
   });
 

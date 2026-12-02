@@ -1,3 +1,4 @@
+import { DEFAULT_THEME_ACCENT } from '@wedding/shared';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { createLogger } from '../src/logger';
@@ -18,19 +19,24 @@ function setup() {
 }
 
 describe('GET /api/tables/:code', () => {
-  it('returns the table label and whether uploads are open', async () => {
+  it('returns the table label, upload status, and wedding theme accent', async () => {
     const t = setup();
     const res = await t.app.request(`/api/tables/${t.codes['Head table']}`);
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.json()).toEqual({ label: 'Head table', uploadsPaused: false });
+    expect(await res.json()).toEqual({
+      label: 'Head table',
+      uploadsPaused: false,
+      themeAccent: DEFAULT_THEME_ACCENT,
+    });
   });
 
-  it('reports a pause', async () => {
+  it('reports a pause and custom theme color', async () => {
     const t = setup();
     t.db.prepare("UPDATE settings SET value = 'true' WHERE key = 'uploads_paused'").run();
+    t.db.prepare("UPDATE settings SET value = '#7a263a' WHERE key = 'theme_accent'").run();
     const res = await t.app.request(`/api/tables/${t.codes['Table 1']}`);
-    expect(await res.json()).toEqual({ label: 'Table 1', uploadsPaused: true });
+    expect(await res.json()).toEqual({ label: 'Table 1', uploadsPaused: true, themeAccent: '#7a263a' });
   });
 
   it('answers 404 for unknown or malformed codes alike', async () => {

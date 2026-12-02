@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
-import type { DisplayItem, DisplayPlaylist } from '@wedding/shared';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { DEFAULT_THEME_ACCENT, type DisplayItem, type DisplayPlaylist } from '@wedding/shared';
 import type { CollageSlide } from '../lib/display-collage';
 import { DisplayPlayer } from '../lib/display-player';
 import { createRequest } from '../lib/http';
+import { displayThemeVars } from '../lib/theme';
 
 // /display            first screen
 // /display?screen=2   a second screen: it has its own name (so the admin can skip it) and starts
@@ -17,6 +18,8 @@ const item = ref<DisplayItem | null>(null);
 const collage = ref<CollageSlide | null>(null);
 const collageSeq = ref(0);
 const online = ref(true);
+const themeAccent = ref(DEFAULT_THEME_ACCENT);
+const themeStyle = computed(() => displayThemeVars(themeAccent.value));
 const video = ref<HTMLVideoElement | null>(null);
 
 const MAX_PRELOADED_URLS = 200;
@@ -44,6 +47,7 @@ const player = new DisplayPlayer(
       void fetch(`/api/display/now?screen=${encodeURIComponent(name)}${id ? `&current=${id}` : ''}`).catch(() => undefined);
     },
     onOnline: (value) => (online.value = value),
+    onThemeAccent: (accent) => (themeAccent.value = accent),
     preload: (items) => {
       for (const i of items) {
         if (i.posterUrl && markPreloaded(i.posterUrl)) new Image().src = i.posterUrl;
@@ -95,18 +99,26 @@ function startVideo(event: Event) {
 </script>
 
 <template>
-  <main class="relative h-full w-full cursor-none overflow-hidden bg-stage text-white">
+  <main class="relative h-full w-full cursor-none overflow-hidden bg-stage text-white" :style="themeStyle">
     <Transition name="crossfade">
       <section
         v-if="collage"
         :key="`collage-${collageSeq}`"
         class="absolute inset-0 flex flex-col justify-between bg-gradient-to-br from-slate-950 via-stone-950 to-slate-900 p-8 sm:p-10"
       >
-        <header class="flex items-baseline justify-between gap-4 border-b border-white/10 pb-4">
+        <header
+          class="flex items-baseline justify-between gap-4 border-b pb-4"
+          style="border-color: color-mix(in srgb, var(--display-accent) 35%, transparent)"
+        >
           <h2 class="font-serif text-3xl font-semibold tracking-tight text-amber-50 sm:text-4xl">
             Moments from Tonight
           </h2>
-          <p class="text-lg font-medium text-white/75 sm:text-xl">
+          <p class="inline-flex items-center gap-2 text-lg font-medium text-white/85 sm:text-xl">
+            <span
+              class="inline-block h-2.5 w-2.5 rounded-full"
+              style="background-color: var(--display-accent)"
+              aria-hidden="true"
+            />
             {{ collage.totalMoments }} {{ collage.totalMoments === 1 ? 'memory' : 'memories' }} shared
           </p>
         </header>
@@ -177,9 +189,13 @@ function startVideo(event: Event) {
       <div
         v-else
         key="empty"
-        class="absolute inset-0 flex flex-col items-center justify-center bg-radial from-slate-900 via-stage to-black px-8 text-center"
+        class="absolute inset-0 flex flex-col items-center justify-center px-8 text-center"
+        style="background: radial-gradient(circle at 50% 42%, var(--display-accent-glow), #0b0d12 58%, #000000 100%)"
       >
-        <div class="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-amber-100/80">
+        <div
+          class="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border bg-white/5"
+          style="border-color: color-mix(in srgb, var(--display-accent) 45%, transparent); color: var(--display-accent-soft)"
+        >
           <svg viewBox="0 0 24 24" class="h-8 w-8" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <path
               stroke-linecap="round"
@@ -203,8 +219,13 @@ function startVideo(event: Event) {
       >
         <span
           v-if="item.tableLabel"
-          class="rounded-full bg-white/15 px-3 py-0.5 text-lg font-semibold tracking-wide text-amber-100"
+          class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-0.5 text-lg font-semibold tracking-wide text-amber-100"
         >
+          <span
+            class="inline-block h-2 w-2 rounded-full"
+            style="background-color: var(--display-accent)"
+            aria-hidden="true"
+          />
           {{ item.tableLabel }}
         </span>
         <p v-if="item.caption" class="text-2xl font-medium text-white sm:text-3xl">

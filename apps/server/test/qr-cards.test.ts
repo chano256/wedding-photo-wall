@@ -55,6 +55,16 @@ describe('renderQrCardsHtml', () => {
     expect(html).toContain('Code: <strong>abcdefgh</strong>');
     expect(html).not.toContain('<div class="wifi-strip">');
     expect(html).not.toContain('Venue Wi-Fi');
+    expect(html).toContain('--card-accent: #8c6642;');
+  });
+
+  it('applies a custom wedding theme accent color to the cards', async () => {
+    const html = await renderQrCardsHtml({
+      tables: TABLES.slice(0, 1),
+      baseUrl: 'https://photos.example.com',
+      themeAccent: '#7A263A',
+    });
+    expect(html).toContain('--card-accent: #7a263a;');
   });
 
   it('supports letter paper, 2up/1up layouts, and venue Wi-Fi QR strips', async () => {

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { LIMITS } from '@wedding/shared';
+import { DEFAULT_THEME_ACCENT, LIMITS } from '@wedding/shared';
 import { useUploader } from '../composables/useUploader';
 import { api } from '../lib/api';
 import { ApiError } from '../lib/errors';
+import { weddingThemeVars } from '../lib/theme';
 import type { UploadItem } from '../lib/uploader';
 
 const props = defineProps<{ code: string }>();
@@ -15,12 +16,15 @@ type Load =
   | { state: 'offline' };
 
 const load = ref<Load>({ state: 'loading' });
+const themeAccent = ref(DEFAULT_THEME_ACCENT);
+const themeStyle = computed(() => weddingThemeVars(themeAccent.value));
 const { items, busy, add, retry, remove } = useUploader(props.code);
 const picker = ref<HTMLInputElement | null>(null);
 
 async function refresh() {
   try {
     const info = await api.tableInfo(props.code);
+    themeAccent.value = info.themeAccent;
     load.value = { state: 'ready', label: info.label, paused: info.uploadsPaused };
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) load.value = { state: 'unknown' };
@@ -89,7 +93,7 @@ function statusText(item: UploadItem): string {
 </script>
 
 <template>
-  <div class="relative min-h-full overflow-x-hidden bg-paper text-ink">
+  <div class="relative min-h-full overflow-x-hidden bg-paper text-ink" :style="themeStyle">
     <div
       class="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-surface-soft/90 via-paper/60 to-transparent"
       aria-hidden="true"
@@ -160,7 +164,7 @@ function statusText(item: UploadItem): string {
         <!-- Keep this CTA as the first <button> in the DOM when ready (relied on by E2E checks). -->
         <button
           type="button"
-          class="group relative flex min-h-16 w-full items-center justify-center gap-3 rounded-2xl bg-accent px-6 py-4 text-lg font-semibold text-white shadow-md shadow-accent/20 transition hover:bg-accent-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+          class="group relative flex min-h-16 w-full items-center justify-center gap-3 rounded-2xl bg-accent px-6 py-4 text-lg font-semibold text-accent-ink shadow-md shadow-accent/20 transition hover:bg-accent-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
           :disabled="!canUpload"
           @click="openPicker"
         >

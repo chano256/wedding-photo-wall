@@ -11,6 +11,7 @@
   --color-line: #e5ddd1;
   --color-accent: #8c6642;
   --color-accent-hover: #735233;
+  --color-accent-ink: #ffffff;
   --color-sage: #1f6f5b;
   --color-stage: #0b0d12;
 }
@@ -50,7 +51,7 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Scoped studio tokens for /admin (Light default + Venue Dark mode) */
+/* Scoped studio tokens for /admin (default brand workspace) */
 .admin-studio {
   --adm-bg: #f6f7f9;
   --adm-surface: #ffffff;
@@ -64,24 +65,6 @@ dialog::backdrop {
   --adm-approve-hover: #047857;
 
   color-scheme: light;
-  background-color: var(--adm-bg);
-  color: var(--adm-ink);
-  accent-color: var(--adm-approve);
-}
-
-.admin-studio[data-theme='dark'] {
-  --adm-bg: #0b0e14;
-  --adm-surface: #131822;
-  --adm-surface-alt: #1b2230;
-  --adm-border: #263042;
-  --adm-ink: #f1f5f9;
-  --adm-muted: #94a3b8;
-  --adm-accent: #e2e8f0;
-  --adm-accent-ink: #0b0e14;
-  --adm-approve: #10b981;
-  --adm-approve-hover: #059669;
-
-  color-scheme: only dark;
   background-color: var(--adm-bg);
   color: var(--adm-ink);
   accent-color: var(--adm-approve);

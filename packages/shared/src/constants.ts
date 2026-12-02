@@ -53,10 +53,55 @@ export const ALLOWED_CONTENT_TYPES = {
   video: ['video/mp4', 'video/quicktime', 'video/webm'],
 } as const satisfies Record<MediaKind, readonly string[]>;
 
+export const DEFAULT_THEME_ACCENT = '#8c6642';
+
+export interface ThemePreset {
+  readonly id: string;
+  readonly name: string;
+  readonly accent: string;
+}
+
+/**
+ * Curated wedding theme accent presets. `default` preserves the product brand palette.
+ */
+export const THEME_PRESETS: readonly ThemePreset[] = [
+  { id: 'default', name: 'Default (Champagne)', accent: DEFAULT_THEME_ACCENT },
+  { id: 'sage', name: 'Sage', accent: '#3d6b56' },
+  { id: 'dusty-rose', name: 'Dusty Rose', accent: '#a85c6b' },
+  { id: 'burgundy', name: 'Burgundy', accent: '#7a263a' },
+  { id: 'navy', name: 'Navy', accent: '#243b6b' },
+  { id: 'terracotta', name: 'Terracotta', accent: '#b45334' },
+  { id: 'emerald', name: 'Emerald', accent: '#166552' },
+  { id: 'plum', name: 'Plum', accent: '#623a6d' },
+] as const;
+
+export const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+/** Normalize a 6-digit hex color or fall back to the brand default. */
+export function normalizeHexColor(value: string | null | undefined, fallback = DEFAULT_THEME_ACCENT): string {
+  const trimmed = value?.trim();
+  if (trimmed && HEX_COLOR_PATTERN.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  return fallback;
+}
+
+/** Pick dark or white button text based on WCAG relative luminance so custom colors stay legible. */
+export function contrastInkForHex(hex: string): '#ffffff' | '#1c1917' {
+  const normalized = normalizeHexColor(hex);
+  const r = Number.parseInt(normalized.slice(1, 3), 16) / 255;
+  const g = Number.parseInt(normalized.slice(3, 5), 16) / 255;
+  const b = Number.parseInt(normalized.slice(5, 7), 16) / 255;
+  const linear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  return luminance > 0.42 ? '#1c1917' : '#ffffff';
+}
+
 export const SETTING_KEYS = [
   'uploads_paused',
   'featured_every_n',
   'photo_seconds',
+  'theme_accent',
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
@@ -65,4 +110,5 @@ export const DEFAULT_SETTINGS: Readonly<Record<SettingKey, string>> = {
   uploads_paused: 'false',
   featured_every_n: '4',
   photo_seconds: '8',
+  theme_accent: DEFAULT_THEME_ACCENT,
 };

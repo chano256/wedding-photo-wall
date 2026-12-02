@@ -170,6 +170,7 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
       featuredEveryN: settings.featuredEveryN,
       skip,
       totalGuestCount,
+      themeAccent: settings.themeAccent,
     });
   });
 

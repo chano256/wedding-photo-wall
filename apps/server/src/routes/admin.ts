@@ -665,6 +665,7 @@ export function adminRoutes({
       title: q.title,
       subtitle: q.subtitle,
       wifi,
+      themeAccent: readSettings(db).themeAccent,
     });
 
     c.header('Content-Type', 'text/html; charset=utf-8');
