@@ -20,6 +20,7 @@
     "media:list": "pnpm --filter @wedding/server media:list",
     "db:backup": "pnpm --filter @wedding/server db:backup",
     "media:export": "pnpm --filter @wedding/server media:export",
+    "qr:cards": "pnpm --filter @wedding/server qr:cards",
     "test:load": "node tools/load/run-load.mjs",
     "test:chaos": "node tools/load/chaos.mjs"
   }

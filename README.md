@@ -113,8 +113,9 @@ To run `k6` against a live Docker/RustFS stack instead, pass `BASE_URL`, `TABLE_
 | `pnpm storage:smoke` | End-to-end storage verification |
 | `pnpm lan-ip` | Print LAN addresses for phone testing |
 | `pnpm media:export` | Export media files, JSON/CSV manifests, and `wedding.db` from S3/R2 |
+| `pnpm qr:cards` | Generate printable HTML table QR cards and optional standalone SVG QR files |
 
-For production deployment on a DigitalOcean Droplet with Caddy and Cloudflare R2, see [`docs/DEPLOY.md`](docs/DEPLOY.md).
+For production deployment on a DigitalOcean Droplet with Caddy and Cloudflare R2, see [`docs/DEPLOY.md`](docs/DEPLOY.md). For table card printing and venue hardware/network testing, see [`docs/VENUE_TEST.md`](docs/VENUE_TEST.md).
 
 ## Layout
 ```

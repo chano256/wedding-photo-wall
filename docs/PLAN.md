@@ -183,8 +183,8 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 | 6 | Hardening and backups | Stale upload cleanup, SQLite `.backup` + S3 backup, rate limits, Sentry | **Done** |
 | 7 | Local load and chaos testing | All acceptance criteria met | **Done** (local k6 + chaos + 4h display soak verified; full 10-min k6 against Docker/RustFS & real-phone checks pending) |
 | 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain | **Prep done** (`export` CLI + Caddy/R2 prod compose & deploy guide verified; live R2 & Droplet deploy/tests pending domain & credentials) |
-| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | **Next** |
-| 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | Not started |
+| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | **Prep done** (`qr:cards` printable HTML/SVG generator, kiosk launcher & venue guide verified; physical printing & on-site test pending) |
+| 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | **Next** |
 | 11 | Buffer, runbook, role briefing | Everyone knows their job | Not started |
 
 ## 13. After the wedding

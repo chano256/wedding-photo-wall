@@ -1,6 +1,21 @@
-# Handoff: Phases 1–7 complete, Phase 8 deploy & export prep complete; live R2/Droplet provisioning & Phase 9 next
+# Handoff: Phases 1–7 complete, Phases 8–9 deploy/print/venue prep complete; Phase 10 rehearsal & freeze next
 
 See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review):** one README (e2e docs merged in); **Hide-only**: Reject/Delete/Delete-all removed from API, UI, shared schema and tests (Hide works from pending and approved, Approve from pending and hidden; nothing is deleted, files stay in storage; the `rejected` status remains only for uploads that fail server verification). The e2e admin section was rewritten for this but **not re-run** (needs Chromium/Pillow/ffmpeg). **Docker & RustFS verified:** `docker compose up -d --build` runs `storage` (`rustfs/rustfs:latest`) and `app` (healthy on `:3000`), and `pnpm storage:smoke` passes (CORS preflight and real PUT `Access-Control-Allow-Origin: *` both `PASS`). **Not done yet:** real-phone tests on LAN and the full `tools/e2e` Chromium run. **CI added (`.github/workflows/ci.yml`, never run yet: first push will show whether the `e2e` and `docker-build` jobs need tweaks).** The display must work on several screens (Phase 4). Older paragraphs below that mention Reject/Delete describe the previous behaviour.
+
+## Phase 9 (Table QR cards, print & venue test prep): PREP DONE
+- **Printable table QR card & SVG generator (`apps/server/src/qr-cards.ts`, `apps/server/src/scripts/generate-qr-cards.ts`, `pnpm qr:cards` / `dist/generate-qr-cards.js`):**
+  - Renders self-contained offline HTML sheets formatted for `a4` or `letter` paper in `4up` (2×2 with dashed cut borders), `2up`, or `1up` layouts with explicit `.sheet` page breaks and print-only toolbar hiding.
+  - Supports custom `--title` / `--subtitle`, single-table reprints via `--only`, optional venue Wi-Fi QR strip (`--wifi-ssid`, `--wifi-password`, `--wifi-security WPA|WEP|nopass` with RFC-style Wi-Fi QR escaping), fallback display URLs/short codes, and `--svg-dir` export (`<Label>_<code>.svg` + `wifi.svg`) for print studios/Canva/Figma.
+- **Display kiosk launcher & venue test checklist (`scripts/launch-display-kiosk.sh`, `docs/VENUE_TEST.md`):**
+  - Launches Chrome/Chromium in `--kiosk` mode with `--autoplay-policy=no-user-gesture-required`, suppressed error/crash dialogs, optional `--screen <name>` query wiring, `--print-cmd` dry-run inspection, and an isolated temporary user profile.
+  - Documents table seeding, print settings (250–300 gsm matte cardstock at 100% scale), venue 4G/5G router & backup SIM tests, display machine settings, and the on-site end-to-end resilience check.
+- **Verified (345 total tests passing across workspace):**
+  - `pnpm check` -> passed (`packages/shared`: 12 tests, `apps/server`: 241 tests across 24 files including 6 new tests in `apps/server/test/qr-cards.test.ts`, `apps/web`: 92 tests; typecheck + Vite + tsup builds all green).
+  - `node apps/server/dist/generate-qr-cards.js --help` -> prints CLI usage cleanly (exit 0).
+  - End-to-end `/tmp` CLI smoke test (`seed-tables.js --count 5` + `generate-qr-cards.js --wifi-ssid ... --out ... --svg-dir ...`) -> generated HTML + 6 `.svg` files cleanly.
+  - `bash -n scripts/launch-display-kiosk.sh && scripts/launch-display-kiosk.sh --print-cmd --screen main https://photos.example.com/display` -> exit 0.
+  - `git diff -- apps/server/src/admin/config.ts` -> empty (untouched).
+- **Remaining before wedding:** Print final cards against the live production HTTPS domain and run the physical scan, router/SIM, and display screen walkthrough at the venue (`docs/VENUE_TEST.md`).
 
 ## Phase 8 (Cloudflare R2 & DigitalOcean deploy prep + post-wedding export): PREP DONE
 - **Post-wedding full export (`apps/server/src/export.ts`, `apps/server/src/scripts/export-media.ts`, `pnpm media:export` / `dist/export-media.js`):**

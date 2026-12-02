@@ -9,6 +9,7 @@ export default defineConfig({
     'media-list': 'src/scripts/media-list.ts',
     'db-backup': 'src/scripts/db-backup.ts',
     'export-media': 'src/scripts/export-media.ts',
+    'generate-qr-cards': 'src/scripts/generate-qr-cards.ts',
   },
   format: ['esm'],
   target: 'node22',

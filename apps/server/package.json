@@ -17,7 +17,8 @@
     "seed:tables": "tsx --env-file-if-exists=../../.env src/scripts/seed-tables.ts",
     "media:list": "tsx --env-file-if-exists=../../.env src/scripts/media-list.ts",
     "db:backup": "tsx --env-file-if-exists=../../.env src/scripts/db-backup.ts",
-    "media:export": "tsx --env-file-if-exists=../../.env src/scripts/export-media.ts"
+    "media:export": "tsx --env-file-if-exists=../../.env src/scripts/export-media.ts",
+    "qr:cards": "tsx --env-file-if-exists=../../.env src/scripts/generate-qr-cards.ts"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
