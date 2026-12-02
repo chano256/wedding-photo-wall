@@ -174,8 +174,23 @@ function startVideo(event: Event) {
         />
       </div>
 
-      <div v-else key="empty" class="absolute inset-0 flex items-center justify-center bg-stage">
-        <p class="text-3xl text-white/70">Waiting for the first photo</p>
+      <div
+        v-else
+        key="empty"
+        class="absolute inset-0 flex flex-col items-center justify-center bg-radial from-slate-900 via-stage to-black px-8 text-center"
+      >
+        <div class="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-amber-100/80">
+          <svg viewBox="0 0 24 24" class="h-8 w-8" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M4 8a2 2 0 0 1 2-2h2.2l1.2-1.8a1.5 1.5 0 0 1 1.25-.7h2.7a1.5 1.5 0 0 1 1.25.7L15.8 6H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"
+            />
+            <circle cx="12" cy="13" r="3.5" />
+          </svg>
+        </div>
+        <p class="font-serif text-4xl tracking-tight text-amber-50/90 sm:text-5xl">Waiting for the first photo</p>
+        <p class="mt-3 text-lg text-white/55 sm:text-xl">Scan the QR code at your table to share a moment</p>
       </div>
     </Transition>
 

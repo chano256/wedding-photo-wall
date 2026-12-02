@@ -256,6 +256,7 @@ try {
 
     // approve everything left
     await clickButton(admin, 'Approve all');
+    await clickButton(admin, 'Yes, approve all', 'dialog[open]');
     await waitText(admin, 'Pending (0)');
     check('admin: Approve all clears the queue', count('pending') === 0);
     check(

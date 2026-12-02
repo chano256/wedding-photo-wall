@@ -2,12 +2,17 @@
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --color-ink: #162033;
-  --color-paper: #f5f7fa;
-  --color-muted: #5b667a;
-  --color-line: #d9dfe8;
-  --color-accent: #0e7c86;
-  --color-stage: #0b1220;
+  --font-serif: Georgia, 'Iowan Old Style', 'Palatino Linotype', ui-serif, serif;
+  --color-paper: #faf7f2;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f2ece2;
+  --color-ink: #1c1917;
+  --color-muted: #685e55;
+  --color-line: #e5ddd1;
+  --color-accent: #8c6642;
+  --color-accent-hover: #735233;
+  --color-sage: #1f6f5b;
+  --color-stage: #0b0d12;
 }
 
 html,
@@ -21,10 +26,73 @@ body {
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  accent-color: var(--color-accent);
   -webkit-text-size-adjust: 100%;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-ink);
 }
 
 :focus-visible {
   outline: 3px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+/* Top-layer scroll containment for native modal dialogs */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Scoped studio tokens for /admin (Light default + Venue Dark mode) */
+.admin-studio {
+  --adm-bg: #f6f7f9;
+  --adm-surface: #ffffff;
+  --adm-surface-alt: #f0f2f5;
+  --adm-border: #e2e6ec;
+  --adm-ink: #0f172a;
+  --adm-muted: #64748b;
+  --adm-accent: #0f172a;
+  --adm-accent-ink: #ffffff;
+  --adm-approve: #059669;
+  --adm-approve-hover: #047857;
+
+  color-scheme: light;
+  background-color: var(--adm-bg);
+  color: var(--adm-ink);
+  accent-color: var(--adm-approve);
+}
+
+.admin-studio[data-theme='dark'] {
+  --adm-bg: #0b0e14;
+  --adm-surface: #131822;
+  --adm-surface-alt: #1b2230;
+  --adm-border: #263042;
+  --adm-ink: #f1f5f9;
+  --adm-muted: #94a3b8;
+  --adm-accent: #e2e8f0;
+  --adm-accent-ink: #0b0e14;
+  --adm-approve: #10b981;
+  --adm-approve-hover: #059669;
+
+  color-scheme: only dark;
+  background-color: var(--adm-bg);
+  color: var(--adm-ink);
+  accent-color: var(--adm-approve);
+}
+
+.admin-studio :focus-visible {
+  outline: 2px solid var(--adm-approve);
+  outline-offset: 2px;
+}
+
+.admin-studio ::selection {
+  background: color-mix(in srgb, var(--adm-approve) 28%, transparent);
+  color: var(--adm-ink);
 }

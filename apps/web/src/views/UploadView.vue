@@ -89,101 +89,195 @@ function statusText(item: UploadItem): string {
 </script>
 
 <template>
-  <main class="mx-auto flex min-h-full max-w-md flex-col gap-6 px-5 pb-10 pt-8">
-    <header class="flex flex-col gap-2">
-      <p v-if="load.state === 'ready'" class="text-sm font-medium text-accent">{{ load.label }}</p>
-      <h1 class="text-3xl font-semibold leading-tight">Share a moment</h1>
-      <p class="text-muted">
-        Photos and short videos (up to {{ LIMITS.maxVideoSeconds }} seconds) appear on the big screen after a quick
-        check.
-      </p>
-    </header>
+  <div class="relative min-h-full overflow-x-hidden bg-paper text-ink">
+    <div
+      class="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-surface-soft/90 via-paper/60 to-transparent"
+      aria-hidden="true"
+    />
 
-    <p v-if="load.state === 'loading'" class="text-muted" role="status">Loading…</p>
+    <main class="relative mx-auto flex min-h-full max-w-md flex-col gap-6 px-5 pb-12 pt-9">
+      <header class="flex flex-col items-start gap-3">
+        <span
+          v-if="load.state === 'ready'"
+          class="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1 text-xs font-semibold tracking-wide text-accent shadow-xs"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+          {{ load.label }}
+        </span>
 
-    <div v-else-if="load.state === 'unknown'" class="rounded-xl border border-line bg-white p-4" role="alert">
-      <p class="font-medium">We didn’t recognise this table.</p>
-      <p class="mt-1 text-muted">Please scan the QR code on your table again.</p>
-    </div>
+        <div class="space-y-2">
+          <h1 class="font-serif text-4xl font-normal tracking-tight text-ink">Share a moment</h1>
+          <p class="text-[15px] leading-relaxed text-muted">
+            Photos and short videos (up to {{ LIMITS.maxVideoSeconds }} seconds) appear on the big screen after a quick
+            check.
+          </p>
+        </div>
+      </header>
 
-    <div v-else-if="load.state === 'offline'" class="rounded-xl border border-line bg-white p-4" role="alert">
-      <p class="font-medium">We can’t reach the server right now.</p>
-      <p class="mt-1 text-muted">Please check your connection.</p>
-      <button type="button" class="mt-3 rounded-lg border border-line px-4 py-2 font-medium" @click="refresh">
-        Try again
-      </button>
-    </div>
-
-    <template v-else>
-      <div v-if="load.state === 'ready' && load.paused" class="rounded-xl border border-line bg-white p-4" role="status">
-        <p class="font-medium">Uploads are paused for a moment.</p>
-        <p class="mt-1 text-muted">This page will let you know as soon as they reopen.</p>
+      <div
+        v-if="load.state === 'loading'"
+        class="rounded-2xl border border-line bg-surface p-5 text-sm text-muted shadow-xs"
+        role="status"
+      >
+        Loading your table…
       </div>
 
-      <button
-        type="button"
-        class="min-h-14 w-full rounded-2xl bg-accent px-6 py-4 text-lg font-semibold text-white active:opacity-90 disabled:opacity-50"
-        :disabled="!canUpload"
-        @click="openPicker"
+      <div
+        v-else-if="load.state === 'unknown'"
+        class="rounded-2xl border border-line bg-surface p-6 shadow-xs"
+        role="alert"
       >
-        {{ busy ? 'Uploading…' : items.length > 0 ? 'Add another' : 'Add a photo or video' }}
-      </button>
-      <input ref="picker" type="file" class="hidden" accept="image/*,video/*" @change="onPicked" />
+        <p class="font-serif text-xl text-ink">We didn’t recognise this table.</p>
+        <p class="mt-1.5 text-sm leading-relaxed text-muted">Please scan the QR code on your table again.</p>
+      </div>
 
-      <p v-if="allDone" class="rounded-xl bg-white p-4 font-medium" role="status">
-        Thank you! Your moments will appear on the big screen after a quick check.
-      </p>
-
-      <p v-if="summary" class="text-sm text-muted" aria-live="polite">{{ summary }}</p>
-
-      <ul v-if="items.length > 0" class="flex flex-col gap-3">
-        <li
-          v-for="item in items"
-          :key="item.id"
-          class="flex items-center gap-3 rounded-xl border border-line bg-white p-3"
+      <div
+        v-else-if="load.state === 'offline'"
+        class="rounded-2xl border border-line bg-surface p-6 shadow-xs"
+        role="alert"
+      >
+        <p class="font-serif text-xl text-ink">We can’t reach the server right now.</p>
+        <p class="mt-1.5 text-sm text-muted">Please check your connection and try again.</p>
+        <button
+          type="button"
+          class="mt-4 min-h-11 rounded-xl border border-line bg-surface-soft px-4 text-sm font-semibold text-ink transition active:scale-[0.99]"
+          @click="refresh"
         >
-          <div class="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-paper">
-            <img v-if="item.previewUrl" :src="item.previewUrl" alt="" class="h-full w-full object-cover" />
-            <span v-else class="flex h-full w-full items-center justify-center text-xs text-muted">
-              {{ item.kind === 'video' ? 'Video' : item.status === 'failed' ? '!' : '' }}
-            </span>
-          </div>
+          Try again
+        </button>
+      </div>
 
-          <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium">{{ statusText(item) }}</p>
-            <div
-              v-if="item.status === 'uploading'"
-              class="mt-2 h-1.5 overflow-hidden rounded bg-line"
-              role="progressbar"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-valuenow="percent(item)"
-            >
-              <div class="h-full bg-accent" :style="{ width: `${percent(item)}%` }" />
+      <template v-else>
+        <div
+          v-if="load.state === 'ready' && load.paused"
+          class="rounded-2xl border border-amber-300/70 bg-amber-50/90 p-4 text-amber-950 shadow-xs"
+          role="status"
+        >
+          <p class="text-sm font-semibold">Uploads are paused for a moment.</p>
+          <p class="mt-1 text-sm text-amber-900/80">This page will let you know as soon as they reopen.</p>
+        </div>
+
+        <!-- Keep this CTA as the first <button> in the DOM when ready (relied on by E2E checks). -->
+        <button
+          type="button"
+          class="group relative flex min-h-16 w-full items-center justify-center gap-3 rounded-2xl bg-accent px-6 py-4 text-lg font-semibold text-white shadow-md shadow-accent/20 transition hover:bg-accent-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+          :disabled="!canUpload"
+          @click="openPicker"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="h-6 w-6 shrink-0 transition group-hover:scale-105"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            aria-hidden="true"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M4 8a2 2 0 0 1 2-2h2.2l1.2-1.8a1.5 1.5 0 0 1 1.25-.7h2.7a1.5 1.5 0 0 1 1.25.7L15.8 6H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z"
+            />
+            <circle cx="12" cy="13" r="3.5" />
+          </svg>
+          <span>{{ busy ? 'Uploading…' : items.length > 0 ? 'Add another' : 'Add a photo or video' }}</span>
+        </button>
+        <input ref="picker" type="file" class="hidden" accept="image/*,video/*" @change="onPicked" />
+
+        <div
+          v-if="allDone"
+          class="flex items-start gap-3 rounded-2xl border border-sage/25 bg-sage/10 p-4 text-sage shadow-xs"
+          role="status"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="mt-0.5 h-5 w-5 shrink-0"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            aria-hidden="true"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
+          </svg>
+          <p class="text-sm font-medium leading-relaxed">
+            Thank you! Your moments will appear on the big screen after a quick check.
+          </p>
+        </div>
+
+        <p v-if="summary" class="text-xs font-medium tracking-wide text-muted uppercase" aria-live="polite">
+          {{ summary }}
+        </p>
+
+        <ul v-if="items.length > 0" class="flex flex-col gap-3">
+          <li
+            v-for="item in items"
+            :key="item.id"
+            class="flex items-center gap-3.5 rounded-2xl border border-line bg-surface p-3 shadow-xs"
+          >
+            <div class="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-line bg-surface-soft">
+              <img v-if="item.previewUrl" :src="item.previewUrl" alt="" class="h-full w-full object-cover" />
+              <span v-else class="flex h-full w-full items-center justify-center text-xs font-medium text-muted">
+                {{ item.kind === 'video' ? 'Video' : item.status === 'failed' ? '!' : '' }}
+              </span>
             </div>
-            <p v-if="item.error" class="mt-1 text-sm text-red-700">{{ item.error.message }}</p>
-          </div>
 
-          <div class="flex shrink-0 flex-col gap-1">
-            <button
-              v-if="item.status === 'failed' && item.error?.retryable"
-              type="button"
-              class="min-h-11 rounded-lg border border-line px-3 text-sm font-medium"
-              @click="retry(item.id)"
-            >
-              Try again
-            </button>
-            <button
-              v-if="item.status === 'failed' || item.status === 'done'"
-              type="button"
-              class="min-h-11 rounded-lg px-3 text-sm text-muted"
-              @click="remove(item.id)"
-            >
-              Dismiss
-            </button>
-          </div>
-        </li>
-      </ul>
-    </template>
-  </main>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span
+                  class="inline-block h-2 w-2 shrink-0 rounded-full"
+                  :class="
+                    item.status === 'done'
+                      ? 'bg-sage'
+                      : item.status === 'failed'
+                        ? 'bg-red-600'
+                        : 'bg-accent animate-pulse'
+                  "
+                  aria-hidden="true"
+                />
+                <p class="text-sm font-semibold text-ink tabular-nums">{{ statusText(item) }}</p>
+              </div>
+
+              <div
+                v-if="item.status === 'uploading'"
+                class="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-soft"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-valuenow="percent(item)"
+              >
+                <div
+                  class="h-full rounded-full bg-accent transition-[width] duration-150"
+                  :style="{ width: `${percent(item)}%` }"
+                />
+              </div>
+
+              <p v-if="item.error" class="mt-1 text-xs leading-snug text-red-700">{{ item.error.message }}</p>
+            </div>
+
+            <div class="flex shrink-0 flex-col gap-1">
+              <button
+                v-if="item.status === 'failed' && item.error?.retryable"
+                type="button"
+                class="min-h-10 rounded-xl border border-line bg-surface-soft px-3 text-xs font-semibold text-ink transition hover:bg-line/50"
+                @click="retry(item.id)"
+              >
+                Try again
+              </button>
+              <button
+                v-if="item.status === 'failed' || item.status === 'done'"
+                type="button"
+                class="min-h-10 rounded-xl px-3 text-xs font-medium text-muted transition hover:bg-surface-soft hover:text-ink"
+                @click="remove(item.id)"
+              >
+                Dismiss
+              </button>
+            </div>
+          </li>
+        </ul>
+      </template>
+
+      <footer class="mt-auto pt-4 text-center text-xs text-muted/80">
+        Private wedding gallery · No app or account needed
+      </footer>
+    </main>
+  </div>
 </template>
