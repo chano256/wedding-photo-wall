@@ -1,6 +1,22 @@
-# Handoff: Phases 1, 2, 3a, 3b, 4, 5, 6, and 7 complete; next Phase 8 (Cloudflare & DigitalOcean deploy)
+# Handoff: Phases 1–7 complete, Phase 8 deploy & export prep complete; live R2/Droplet provisioning & Phase 9 next
 
 See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review):** one README (e2e docs merged in); **Hide-only**: Reject/Delete/Delete-all removed from API, UI, shared schema and tests (Hide works from pending and approved, Approve from pending and hidden; nothing is deleted, files stay in storage; the `rejected` status remains only for uploads that fail server verification). The e2e admin section was rewritten for this but **not re-run** (needs Chromium/Pillow/ffmpeg). **Docker & RustFS verified:** `docker compose up -d --build` runs `storage` (`rustfs/rustfs:latest`) and `app` (healthy on `:3000`), and `pnpm storage:smoke` passes (CORS preflight and real PUT `Access-Control-Allow-Origin: *` both `PASS`). **Not done yet:** real-phone tests on LAN and the full `tools/e2e` Chromium run. **CI added (`.github/workflows/ci.yml`, never run yet: first push will show whether the `e2e` and `docker-build` jobs need tweaks).** The display must work on several screens (Phase 4). Older paragraphs below that mention Reject/Delete describe the previous behaviour.
+
+## Phase 8 (Cloudflare R2 & DigitalOcean deploy prep + post-wedding export): PREP DONE
+- **Post-wedding full export (`apps/server/src/export.ts`, `apps/server/src/scripts/export-media.ts`, `pnpm media:export` / `dist/export-media.js`):**
+  - Exports originals into `originals/<table-code-or-unassigned>/<YYYYMMDD-HHmmss>_<id><ext>`, optional `web/` & `thumbs/` derivatives (`--include-derivatives`), RFC-4180 `manifest.csv`, `manifest.json`, and an atomic SQLite snapshot `wedding.db` (disable with `--no-db`).
+  - Defaults to `--status kept` (`approved`, `hidden`, `pending`), with `--status approved` and `--status all` options.
+  - Downloads atomically via `.tmp` files so exports resume safely across interruptions (skipping existing non-empty files unless `--overwrite` is passed) and record per-file failures without aborting remaining items.
+- **Production deployment files:**
+  - `docker-compose.prod.yml`: runs `app` (`Dockerfile`) + `caddy:2-alpine` HTTPS reverse proxy (`ports 80/443`), `app-data`/`caddy-data`/`caddy-config` volumes, `TRUST_PROXY=true`, `S3_AUTO_CREATE_BUCKET=false`.
+  - `deploy/Caddyfile`, `deploy/r2-cors.json`, `.env.prod.example`, and `docs/DEPLOY.md` (R2 bucket/token/CORS, Cloudflare Full (strict) DNS/SSL, Droplet UFW/Docker setup, pre-wedding checks, post-wedding export & teardown).
+- **Verified (339 total tests passing across workspace):**
+  - `pnpm check` -> passed (`packages/shared`: 12 tests, `apps/server`: 235 tests across 23 files including 5 new tests in `apps/server/test/export.test.ts`, `apps/web`: 92 tests; typecheck + Vite + tsup builds all green).
+  - `node apps/server/dist/export-media.js --help` -> prints CLI usage cleanly.
+  - `ENV_FILE=.env.prod.example DOMAIN=example.com docker compose -f docker-compose.prod.yml config --quiet` -> passed (exit 0).
+  - `git diff -- apps/server/src/admin/config.ts` -> empty (untouched).
+- **Remaining before reception (requires Cloudflare R2 account, domain, & DigitalOcean Droplet):**
+  - Provision R2 bucket + apply `deploy/r2-cors.json`, point domain DNS (Cloudflare Full strict) to DigitalOcean Droplet, copy `.env.prod`, bring up `docker-compose.prod.yml`, and run `pnpm storage:smoke` + phone test against the live domain.
 
 ## Phase 7 (local load and chaos testing): DONE
 - **Bounded display scheduler & soak tests (`apps/web/src/lib/display-scheduler.ts`, `apps/web/test/display.test.ts`):** `pickNext` now prunes `state.seen` to IDs present in the current playlist (`state.seen.size <= items.length` over multi-hour runs). Added Vitest tests for `seen` pruning, a 5-minute network outage (60 failed polls with uninterrupted looping and reconnect catch-up), and a 4-hour unattended soak simulation.

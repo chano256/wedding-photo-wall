@@ -182,8 +182,8 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 | 5 | Video pipeline | iPhone clip transcoded to H.264 720p + poster & plays on display | **Code done** (local `ffmpeg` e2e & real iPhone HEVC test pending) |
 | 6 | Hardening and backups | Stale upload cleanup, SQLite `.backup` + S3 backup, rate limits, Sentry | **Done** |
 | 7 | Local load and chaos testing | All acceptance criteria met | **Done** (local k6 + chaos + 4h display soak verified; full 10-min k6 against Docker/RustFS & real-phone checks pending) |
-| 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain | **Next** |
-| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | Not started |
+| 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain | **Prep done** (`export` CLI + Caddy/R2 prod compose & deploy guide verified; live R2 & Droplet deploy/tests pending domain & credentials) |
+| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | **Next** |
 | 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | Not started |
 | 11 | Buffer, runbook, role briefing | Everyone knows their job | Not started |
 

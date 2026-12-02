@@ -112,6 +112,9 @@ To run `k6` against a live Docker/RustFS stack instead, pass `BASE_URL`, `TABLE_
 | `pnpm storage:init` | Create bucket and apply CORS (local storage or R2) |
 | `pnpm storage:smoke` | End-to-end storage verification |
 | `pnpm lan-ip` | Print LAN addresses for phone testing |
+| `pnpm media:export` | Export media files, JSON/CSV manifests, and `wedding.db` from S3/R2 |
+
+For production deployment on a DigitalOcean Droplet with Caddy and Cloudflare R2, see [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Layout
 ```

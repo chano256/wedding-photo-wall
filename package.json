@@ -19,6 +19,7 @@
     "seed:tables": "pnpm --filter @wedding/server seed:tables",
     "media:list": "pnpm --filter @wedding/server media:list",
     "db:backup": "pnpm --filter @wedding/server db:backup",
+    "media:export": "pnpm --filter @wedding/server media:export",
     "test:load": "node tools/load/run-load.mjs",
     "test:chaos": "node tools/load/chaos.mjs"
   }
