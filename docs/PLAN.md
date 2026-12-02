@@ -116,7 +116,7 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 - A video enters the moderation queue (`pending`) only after processing succeeds, so anything an admin can approve is always playable.
 
 ### Display loop
-- Server builds the playlist: approved guest items (newest prioritised, older ones cycling) interleaved with featured items at 1 featured per N guest items (default N = 4).
+- Server builds the playlist: approved guest items (newest prioritised, fairly interleaved across distinct phones/tables so one guest never plays back-to-back while others wait) interleaved with featured items at 1 featured per N guest items (default N = 4).
 - **Before any guest media exists, the loop shows featured items only**, so the screen is never empty.
 - Pinned items jump to the front once.
 - Client preloads the next 2-3 items and caches loaded media. If polling fails, it keeps looping what it has.
@@ -124,7 +124,7 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 - Browser launched in kiosk mode with autoplay allowed; OS sleep and updates disabled.
 
 ### Resilience and security
-- **Do not rate-limit by IP alone**: guests share one router/carrier IP. Guests upload **1 file at a time**, limited per device (cookie ID) to **10 uploads per 10 minutes**, with a generous per-IP ceiling (300/min behind trusted proxy) and global ceiling (600/min).
+- **Do not rate-limit by IP alone**: guests share one router/carrier IP. Guests upload **1 file at a time**, limited per device (cookie ID) to **4 uploads per 10 minutes** (no lifetime per-device cap; configurable via env), with a generous per-IP ceiling (300/min behind trusted proxy) and global ceiling (600/min).
 - Content-type allowlist; random object keys; private bucket; presigned GET URLs expire (hours, not days).
 - Global "pause uploads" switch.
 - Admin protected by a long passcode with login lockout. Cloudflare in front protects against abuse and bots in production.
@@ -187,6 +187,20 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 | 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | **Prep done** (rehearsal & freeze checklist in `DEPLOY.md`; live dry run pending) |
 | 11 | Buffer, runbook, role briefing | Everyone knows their job | **Prep done** (one-page day-of runbook in `RUNBOOK.md`; helper briefing pending) |
 
+### 12a. Pre-Deploy Polish Plan (Next — Ready to Implement)
+
+Keep all core wedding-night guardrails intact (zero new npm packages, Hide-only moderation, no auto-approve, `apps/server/src/admin/config.ts` untouched, and no signed `ContentLength` change in `presignPut` unless requested):
+
+1. **Fairer upload cap (`4` uploads per `10` minutes per phone, no lifetime device cap):**
+   - Lower `DEFAULT_UPLOAD_LIMITS.perDevice` to `{ max: 4, windowMs: 10 * 60_000 }`, configurable via `UPLOAD_MAX_PER_DEVICE=4` and `UPLOAD_WINDOW_MINUTES=10` (with CI `e2e` overriding to `20`).
+2. **Fair playback rotation:**
+   - In `/api/display/playlist`, round-robin approved guest rows across distinct `device_id` / `table_label` buckets so one phone's uploads do not play back-to-back while other guests wait, preserving the existing `featuredEveryN` cadence.
+3. **Cinematic `/display` transitions & periodic Polaroid photo stack:**
+   - Replace the fade-to-black dip with an overlapping cross-fade, add a blurred ambient backdrop behind portrait iPhone photos, apply subtle Ken Burns motion, and show a clean table badge + caption pill.
+   - Every ~20 regular slides (when >= 6 approved photos exist), display a 10-second Polaroid photo stack collage of 6–8 already-cached photos alongside a *"moments shared"* counter.
+4. **Offline post-wedding keepsake gallery (`index.html` inside `pnpm media:export`):**
+   - Generate a self-contained offline viewer (works over `file://`) with table filter, search, thumbnail grid, and full-screen photo/video lightbox so memories stay browseable forever after the server and R2 are turned off.
+
 ## 13. After the wedding
 
 - Export all media from storage to a personal drive and a second backup
@@ -211,3 +225,14 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 | Display freezes | Kiosk mode, spare machine, runbook, polling that tolerates failure |
 | Storage or bandwidth limits | Client-side compression, size caps, check R2 limits before launch |
 | Scope creep | Feature freeze 3 weeks before the wedding |
+
+---
+
+## 16. Post-Wedding Future Roadmap — Multi-Tenant Web SaaS (Not a Guest App Store App)
+
+If we turn this into a product for other weddings and events **after** our own wedding:
+
+- **Guests always stay on instant mobile web (never an App Store app):** The core value is zero friction — scan QR → upload straight from the phone browser with no download, no account, and no fighting venue Wi-Fi to install a large app. Requiring an app install dramatically reduces guest participation.
+- **Scale as a multi-tenant web SaaS:** Fork this repo **after** the wedding into a platform where couples/event planners pay per event and automatically get an isolated event URL/slug, generated printable QR cards, `/admin` moderation, `/display` screen link, and post-event keepsake export.
+- **Optional App Store presence later:** Only consider an optional Host/MC companion app (or installable PWA) for moderation, remote screen control, and album downloads — never for guests.
+- **Pre-wedding boundary:** Keep this repository single-wedding and unchanged in scope until after the reception so nothing risks wedding-night reliability.
