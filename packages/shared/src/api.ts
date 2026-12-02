@@ -49,6 +49,12 @@ export interface AdminTableList {
   tables: AdminTable[];
 }
 
+/** POST /api/admin/tables -> 201 */
+export interface AdminTableCreateResult {
+  created: AdminTable[];
+  tables: AdminTable[];
+}
+
 /** Tabs the moderation screen can list. */
 export const ADMIN_LIST_STATUSES = ['pending', 'approved', 'hidden', 'processing'] as const;
 export type AdminListStatus = (typeof ADMIN_LIST_STATUSES)[number];

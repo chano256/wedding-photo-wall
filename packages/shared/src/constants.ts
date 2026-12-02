@@ -31,6 +31,7 @@ export const LIMITS = {
   photoMaxEdgePx: 1600,
   maxCaptionLength: 200,
   maxTableLabelLength: 40,
+  maxTables: 200,
   featuredEveryNMin: 1,
   featuredEveryNMax: 20,
   photoSecondsMin: 3,

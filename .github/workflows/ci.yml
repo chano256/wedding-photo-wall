@@ -77,16 +77,21 @@ jobs:
         run: |
           export WEB_DIST_DIR=$PWD/apps/web/dist
           cd apps/server
-          node dist/seed-tables.js --count 2 > /tmp/tables.txt
-          cat /tmp/tables.txt
           nohup node dist/index.js > /tmp/server.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://localhost:3000/api/health/live && break
             sleep 1
           done
+          curl -sf -c /tmp/admin.cookie -H 'Content-Type: application/json' \
+            -d "{\"passcode\":\"$ADMIN_PASSCODE\"}" \
+            http://localhost:3000/api/admin/login > /dev/null
+          curl -sf -b /tmp/admin.cookie -H 'Content-Type: application/json' \
+            -d '{"count":2}' \
+            http://localhost:3000/api/admin/tables > /tmp/tables.json
+          cat /tmp/tables.json
       - name: Browser end-to-end test
         run: |
-          code=$(grep -o '/t/[A-Za-z0-9]*' /tmp/tables.txt | head -1 | cut -d/ -f3)
+          code=$(node -e "const d = JSON.parse(require('fs').readFileSync('/tmp/tables.json', 'utf8')); console.log(d.tables[0].code);")
           cd tools/e2e
           CHROME_PATH=$(which google-chrome) \
             node e2e.mjs http://localhost:3000 http://localhost:9000 /tmp/e2e.db "$code"

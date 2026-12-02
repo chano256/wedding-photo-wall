@@ -36,3 +36,19 @@ export function publicEndpointFromRequest(c: Context, port: number): string | un
     c.req.header('x-forwarded-proto')?.split(',')[0]?.trim() === 'https' || new URL(c.req.url).protocol === 'https:';
   return `${https ? 'https' : 'http'}://${hostname}:${port}`;
 }
+
+/**
+ * Derive the public origin (scheme + host[:port]) the browser used to reach the app.
+ * Used when generating QR links in `/admin` so cards automatically point at the live
+ * domain (production HTTPS) or LAN address (local dev) without manual `--base-url` flags.
+ */
+export function originFromRequest(c: Context): string {
+  const raw = (c.req.header('x-forwarded-host') ?? c.req.header('host'))?.split(',')[0]?.trim();
+  const reqUrl = new URL(c.req.url);
+  const https =
+    c.req.header('x-forwarded-proto')?.split(',')[0]?.trim() === 'https' || reqUrl.protocol === 'https:';
+  if (raw && HOST_HEADER.test(raw)) {
+    return `${https ? 'https' : 'http'}://${raw}`;
+  }
+  return reqUrl.origin;
+}

@@ -12,7 +12,6 @@ const Database = require('better-sqlite3');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVER_DIST = path.join(ROOT, 'apps/server/dist/index.js');
-const SEED_DIST = path.join(ROOT, 'apps/server/dist/seed-tables.js');
 const BACKUP_DIST = path.join(ROOT, 'apps/server/dist/db-backup.js');
 const ADMIN_PASSCODE = 'chaos-runner-passcode-12';
 const BUCKET = 'wedding-media';
@@ -136,15 +135,26 @@ async function stopServer(signal = 'SIGTERM') {
 let s3Endpoint;
 try {
   s3Endpoint = await mockS3.start();
-  const seed = await runCli([SEED_DIST, '--count', '2'], { ...process.env, DATABASE_PATH: dbPath });
-  if (seed.code !== 0) throw new Error(`seed-tables failed: ${seed.stderr}`);
-
-  const db0 = new Database(dbPath, { readonly: true });
-  const tableCode = db0.prepare('SELECT code FROM seating_tables ORDER BY id LIMIT 1').get().code;
-  db0.close();
 
   /* 1. SIGKILL mid-upload + restart recovery ---------------------------------------------------- */
   let srv = await startServer();
+
+  const seedLoginRes = await fetch(`${srv.baseUrl}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ passcode: ADMIN_PASSCODE }),
+  });
+  if (!seedLoginRes.ok) throw new Error(`admin login failed: ${seedLoginRes.status}`);
+  const seedAdminCookie = seedLoginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+  const tablesRes = await fetch(`${srv.baseUrl}/api/admin/tables`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: seedAdminCookie },
+    body: JSON.stringify({ count: 2 }),
+  });
+  if (!tablesRes.ok) throw new Error(`create tables failed: ${tablesRes.status}`);
+  const { tables } = await tablesRes.json();
+  const tableCode = tables[0].code;
   const init1 = await fetch(`${srv.baseUrl}/api/uploads/init`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

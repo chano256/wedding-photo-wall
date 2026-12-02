@@ -3,14 +3,17 @@ import {
   ADMIN_LIST_STATUSES,
   bulkModerationSchema,
   featuredInitSchema,
+  LIMITS,
   MEDIA_STATUSES,
   settingsPatchSchema,
+  tableCreateSchema,
   tableRenameSchema,
   type AdminDisplayState,
   type AdminMediaItem,
   type AdminMediaList,
   type AdminSession,
   type AdminTable,
+  type AdminTableCreateResult,
   type AdminTableList,
   type BulkModerationResult,
   type MediaStatus,
@@ -28,14 +31,23 @@ import { createSessionToken, safeEqual, SESSION_COOKIE, verifySessionToken } fro
 import type { DB } from '../db';
 import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
 import { isHttps } from '../device';
+import { sanitizeFolderName } from '../export';
 import { fail } from '../http';
 import { MEDIA_ID_PATTERN, newMediaId } from '../ids';
-import { publicEndpointFromRequest } from '../public-endpoint';
+import { originFromRequest, publicEndpointFromRequest } from '../public-endpoint';
+import {
+  QR_CARD_LAYOUTS,
+  QR_CARD_PAPERS,
+  renderQrCardsHtml,
+  renderQrSvg,
+  WIFI_SECURITIES,
+  type WifiConfig,
+} from '../qr-cards';
 import type { Logger } from '../logger';
 import { FailureLimiter } from '../rate-limit';
 import { readSettings, writeSettings } from '../settings';
 import type { Storage } from '../storage';
-import { listTables } from '../tables';
+import { buildTableUrl, createTables, listTables } from '../tables';
 import { completeUploadedMedia, rawObjectKey, type CompletableMediaRow } from '../upload-complete';
 
 export interface AdminDeps {
@@ -454,7 +466,107 @@ export function adminRoutes({
 
   /* -------------------------------- tables -------------------------------- */
 
+  const qrCardsQuerySchema = z.object({
+    tableId: z.string().regex(/^\d+$/).transform(Number).optional(),
+    paper: z.enum(QR_CARD_PAPERS).optional(),
+    layout: z.enum(QR_CARD_LAYOUTS).optional(),
+    title: z.string().trim().max(80).optional(),
+    subtitle: z.string().trim().max(140).optional(),
+    wifiSsid: z.string().trim().max(64).optional(),
+    wifiPassword: z.string().max(128).optional(),
+    wifiSecurity: z.enum(WIFI_SECURITIES).optional(),
+  });
+
   app.get('/tables', (c) => c.json<AdminTableList>({ tables: listTables(db) }));
+
+  app.post('/tables', async (c) => {
+    const body = await readJson(c);
+    if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
+    const parsed = tableCreateSchema.safeParse(body.value);
+    if (!parsed.success) return invalid(c, parsed.error);
+
+    const existingCount = listTables(db).length;
+    if (existingCount + parsed.data.count > LIMITS.maxTables) {
+      const remaining = Math.max(0, LIMITS.maxTables - existingCount);
+      return fail(
+        c,
+        400,
+        'too_many_tables',
+        `At most ${LIMITS.maxTables} tables are supported (${remaining} remaining).`,
+      );
+    }
+
+    const created = createTables(db, parsed.data.count);
+    logger.info({ added: created.length, total: existingCount + created.length }, 'tables created');
+    return c.json<AdminTableCreateResult>({ created, tables: listTables(db) }, 201);
+  });
+
+  app.get('/tables/qr-cards', async (c) => {
+    const rawQuery = {
+      tableId: c.req.query('tableId') || undefined,
+      paper: c.req.query('paper') || undefined,
+      layout: c.req.query('layout') || undefined,
+      title: c.req.query('title') || undefined,
+      subtitle: c.req.query('subtitle') || undefined,
+      wifiSsid: c.req.query('wifiSsid') || undefined,
+      wifiPassword: c.req.query('wifiPassword') || undefined,
+      wifiSecurity: c.req.query('wifiSecurity') || undefined,
+    };
+    const parsed = qrCardsQuerySchema.safeParse(rawQuery);
+    if (!parsed.success) return invalid(c, parsed.error);
+
+    const q = parsed.data;
+    const allTables = listTables(db);
+    let selected = allTables;
+    if (q.tableId !== undefined) {
+      selected = allTables.filter((t) => t.id === q.tableId);
+      if (selected.length === 0) return fail(c, 404, 'not_found', 'We could not find that table.');
+    } else if (selected.length === 0) {
+      return fail(c, 400, 'no_tables', 'Create at least one table before printing QR cards.');
+    }
+
+    const wifi: WifiConfig | undefined = q.wifiSsid
+      ? {
+          ssid: q.wifiSsid,
+          password: q.wifiPassword,
+          security: q.wifiSecurity ?? 'WPA',
+        }
+      : undefined;
+
+    const html = await renderQrCardsHtml({
+      tables: selected,
+      baseUrl: originFromRequest(c),
+      paper: q.paper ?? 'a4',
+      layout: q.layout ?? (q.tableId !== undefined ? '1up' : '4up'),
+      title: q.title,
+      subtitle: q.subtitle,
+      wifi,
+    });
+
+    c.header('Content-Type', 'text/html; charset=utf-8');
+    return c.body(html);
+  });
+
+  app.get('/tables/:id/qr.svg', async (c) => {
+    const idParam = c.req.param('id');
+    const id = /^\d+$/.test(idParam) ? Number(idParam) : NaN;
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return fail(c, 404, 'not_found', 'We could not find that table.');
+    }
+
+    const table = db.prepare('SELECT id, code, label FROM seating_tables WHERE id = ?').get(id) as
+      | AdminTable
+      | undefined;
+    if (!table) return fail(c, 404, 'not_found', 'We could not find that table.');
+
+    const svg = await renderQrSvg(buildTableUrl(originFromRequest(c), table.code));
+    c.header('Content-Type', 'image/svg+xml; charset=utf-8');
+    if (c.req.query('download') === '1') {
+      const filename = `${sanitizeFolderName(table.label)}_${table.code}.svg`;
+      c.header('Content-Disposition', `attachment; filename="${filename}"`);
+    }
+    return c.body(svg);
+  });
 
   app.patch('/tables/:id', async (c) => {
     const idParam = c.req.param('id');

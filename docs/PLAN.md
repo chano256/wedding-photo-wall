@@ -5,7 +5,7 @@ Single source of truth for scope, decisions, architecture, build order and the d
 **Owner:** Allan
 **Wedding date:** TBD (about 4 months from late Nov 2026)
 **Expected guests:** ~100, plan for 200 max
-**Tables:** about 10, may grow to 15-20. No hard limit: tables are created on demand with `pnpm seed:tables --count N` (idempotent, existing QR codes never change).
+**Tables:** about 10, may grow to 15-20. No hard limit: tables are created, renamed, and printed on demand directly in `/admin` (existing QR codes never change).
 
 ---
 

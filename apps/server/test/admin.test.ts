@@ -694,4 +694,68 @@ describe('table listing and renaming', () => {
     expect((await t.send('PATCH', '/api/admin/tables/999', { body: { label: 'VIP' }, cookie })).status).toBe(404);
     expect((await t.send('PATCH', '/api/admin/tables/abc', { body: { label: 'VIP' }, cookie })).status).toBe(404);
   });
+
+  it('creates new numbered tables via POST /api/admin/tables and enforces bounds', async () => {
+    const t = setup();
+    expect((await t.send('POST', '/api/admin/tables', { body: { count: 3 } })).status).toBe(401);
+
+    const cookie = await t.login();
+    const createdRes = await t.send('POST', '/api/admin/tables', { body: { count: 3 }, cookie });
+    expect(createdRes.status).toBe(201);
+    const createdBody = (await createdRes.json()) as {
+      created: Array<{ id: number; code: string; label: string }>;
+      tables: Array<{ id: number; code: string; label: string }>;
+    };
+    expect(createdBody.created.map((x) => x.label)).toEqual(['Table 3', 'Table 4', 'Table 5']);
+    expect(createdBody.tables).toHaveLength(5);
+
+    expect((await t.send('POST', '/api/admin/tables', { body: { count: 0 }, cookie })).status).toBe(400);
+    expect((await t.send('POST', '/api/admin/tables', { body: { count: 201 }, cookie })).status).toBe(400);
+    const overMax = await t.send('POST', '/api/admin/tables', { body: { count: 196 }, cookie });
+    expect(overMax.status).toBe(400);
+    expect(await overMax.json()).toMatchObject({ error: 'too_many_tables' });
+  });
+
+  it('serves per-table QR SVGs and printable QR card HTML using the request origin', async () => {
+    const t = setup();
+    const cookie = await t.login();
+    const first = t.tables[0]!;
+
+    expect((await t.app.request(`/api/admin/tables/${first.id}/qr.svg`)).status).toBe(401);
+    expect((await t.app.request('/api/admin/tables/qr-cards')).status).toBe(401);
+
+    const svgRes = await t.app.request(`/api/admin/tables/${first.id}/qr.svg?download=1`, {
+      headers: { cookie, 'x-forwarded-host': 'photos.example.com', 'x-forwarded-proto': 'https' },
+    });
+    expect(svgRes.status).toBe(200);
+    expect(svgRes.headers.get('content-type')).toContain('image/svg+xml');
+    expect(svgRes.headers.get('content-disposition')).toContain(`Table_1_${first.code}.svg`);
+    const svgText = await svgRes.text();
+    expect(svgText).toContain('<svg');
+
+    const cardsRes = await t.app.request(
+      `/api/admin/tables/qr-cards?paper=a4&layout=2up&title=Allan%20%26%20Valine&wifiSsid=VenueWifi&wifiPassword=secret123`,
+      {
+        headers: { cookie, 'x-forwarded-host': 'photos.example.com', 'x-forwarded-proto': 'https' },
+      },
+    );
+    expect(cardsRes.status).toBe(200);
+    expect(cardsRes.headers.get('content-type')).toContain('text/html');
+    const html = await cardsRes.text();
+    expect(html).toContain('Allan &amp; Valine');
+    expect(html).toContain(`photos.example.com/t/${first.code}`);
+    expect(html).toContain('VenueWifi');
+    expect(html).toContain('secret123');
+
+    const singleRes = await t.app.request(`/api/admin/tables/qr-cards?tableId=${first.id}`, {
+      headers: { cookie },
+    });
+    expect(singleRes.status).toBe(200);
+    const singleHtml = await singleRes.text();
+    expect(singleHtml).toContain(first.code);
+    expect(singleHtml).not.toContain(t.tables[1]!.code);
+
+    expect((await t.app.request('/api/admin/tables/999/qr.svg', { headers: { cookie } })).status).toBe(404);
+    expect((await t.app.request('/api/admin/tables/qr-cards?tableId=999', { headers: { cookie } })).status).toBe(404);
+  });
 });

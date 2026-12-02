@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { LIMITS } from '@wedding/shared';
 import type { DB } from './db';
 
 /**
@@ -11,7 +12,7 @@ import type { DB } from './db';
 export const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 export const CODE_LENGTH = 8;
 /** Hard ceiling; the wedding plans for at most 200 guests. */
-export const MAX_TABLES = 200;
+export const MAX_TABLES = LIMITS.maxTables;
 const MAX_LABEL_LENGTH = 60;
 const MAX_CODE_ATTEMPTS = 20;
 
@@ -115,6 +116,67 @@ export function seedTables(db: DB, options: SeedOptions, makeCode: () => string 
       created.push(row);
     }
     return { created, existing };
+  });
+
+  return run();
+}
+
+/**
+ * Append `count` new numbered tables ("Table N") without touching any existing table codes.
+ * Starts numbering after the highest existing "Table <N>" (or total count if all were renamed),
+ * so adding 2 more tables after renaming "Table 1" to "VIP" creates "Table 11" and "Table 12".
+ */
+export function createTables(
+  db: DB,
+  count: number,
+  makeCode: () => string = generateTableCode,
+): TableRow[] {
+  if (!Number.isInteger(count) || count < 1 || count > MAX_TABLES) {
+    throw new Error(`count must be a whole number between 1 and ${MAX_TABLES}`);
+  }
+
+  const insert = db.prepare('INSERT INTO seating_tables (code, label) VALUES (?, ?)');
+
+  const run = db.transaction((): TableRow[] => {
+    const existing = listTables(db);
+    if (existing.length + count > MAX_TABLES) {
+      throw new Error(`at most ${MAX_TABLES} tables are supported`);
+    }
+
+    const usedLabels = new Set(existing.map((t) => t.label.toLowerCase()));
+    let nextNumber = existing.length;
+    for (const t of existing) {
+      const m = /^table\s+(\d+)$/i.exec(t.label.trim());
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isSafeInteger(n) && n > nextNumber) nextNumber = n;
+      }
+    }
+
+    const created: TableRow[] = [];
+    for (let i = 0; i < count; i++) {
+      let label: string;
+      do {
+        nextNumber += 1;
+        label = `Table ${nextNumber}`;
+      } while (usedLabels.has(label.toLowerCase()));
+      usedLabels.add(label.toLowerCase());
+
+      let row: TableRow | undefined;
+      for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS && !row; attempt++) {
+        const code = makeCode();
+        try {
+          const info = insert.run(code, label);
+          row = { id: Number(info.lastInsertRowid), code, label };
+        } catch (error) {
+          if (!isUniqueViolation(error, 'seating_tables.code')) throw error;
+        }
+      }
+      if (!row) throw new Error(`could not generate a unique code for "${label}"`);
+      created.push(row);
+    }
+
+    return created;
   });
 
   return run();

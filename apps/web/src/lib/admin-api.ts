@@ -4,6 +4,7 @@ import type {
   AdminMediaList,
   AdminSession,
   AdminTable,
+  AdminTableCreateResult,
   AdminTableList,
   AppSettings,
   BulkModerationResult,
@@ -16,6 +17,39 @@ import type {
   UploadInitResponse,
 } from '@wedding/shared';
 import { createRequest, jsonPost, type Fetch } from './http';
+
+export interface QrCardsPrintOptions {
+  tableId?: number;
+  paper?: 'a4' | 'letter';
+  layout?: '4up' | '2up' | '1up';
+  title?: string;
+  subtitle?: string;
+  wifiSsid?: string;
+  wifiPassword?: string;
+  wifiSecurity?: 'WPA' | 'WEP' | 'nopass';
+}
+
+export function buildQrCardsUrl(opts: QrCardsPrintOptions = {}): string {
+  const params = new URLSearchParams();
+  if (opts.tableId !== undefined) params.set('tableId', String(opts.tableId));
+  if (opts.paper) params.set('paper', opts.paper);
+  if (opts.layout) params.set('layout', opts.layout);
+  if (opts.title?.trim()) params.set('title', opts.title.trim());
+  if (opts.subtitle?.trim()) params.set('subtitle', opts.subtitle.trim());
+  if (opts.wifiSsid?.trim()) {
+    params.set('wifiSsid', opts.wifiSsid.trim());
+    if (opts.wifiSecurity) params.set('wifiSecurity', opts.wifiSecurity);
+    if (opts.wifiSecurity !== 'nopass' && opts.wifiPassword) {
+      params.set('wifiPassword', opts.wifiPassword);
+    }
+  }
+  const qs = params.toString();
+  return `/api/admin/tables/qr-cards${qs ? `?${qs}` : ''}`;
+}
+
+export function tableQrSvgUrl(tableId: number, download = false): string {
+  return `/api/admin/tables/${tableId}/qr.svg${download ? '?download=1' : ''}`;
+}
 
 export interface AdminApi {
   session(): Promise<AdminSession>;
@@ -32,6 +66,7 @@ export interface AdminApi {
   getSettings(): Promise<AppSettings>;
   patchSettings(patch: SettingsPatch): Promise<AppSettings>;
   listTables(): Promise<AdminTableList>;
+  createTables(count: number): Promise<AdminTableCreateResult>;
   renameTable(id: number, label: string): Promise<AdminTable>;
 }
 
@@ -84,6 +119,7 @@ export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): 
         body: JSON.stringify(patch),
       }),
     listTables: () => request<AdminTableList>(`${base}/tables`),
+    createTables: (count) => request<AdminTableCreateResult>(`${base}/tables`, jsonPost({ count })),
     renameTable: (id, label) =>
       request<AdminTable>(`${base}/tables/${id}`, {
         method: 'PATCH',

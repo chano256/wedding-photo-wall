@@ -40,10 +40,7 @@ Everything needed to deploy with Cloudflare R2 + DigitalOcean + Caddy (`docker-c
    docker compose ps
    curl -fsS https://photos.yourwedding.com/api/health
    ```
-4. Seed final seating tables (idempotent — safe to re-run to add tables):
-   ```bash
-   docker compose exec app node dist/seed-tables.js --count 25 --extra "Head Table" --base-url https://photos.yourwedding.com
-   ```
+4. Create your seating tables in `/admin` (`https://photos.yourwedding.com/admin` → **Tables & QR codes** → enter the number of tables → **Create tables**, then rename any tables as needed).
 5. Verify R2 upload/CORS and database backups:
    ```bash
    set -a && source .env && set +a && pnpm storage:smoke
@@ -54,19 +51,10 @@ Everything needed to deploy with Cloudflare R2 + DigitalOcean + Caddy (`docker-c
 
 ## 3. Printable Table QR Cards & Venue Test
 
-1. Generate printable HTML cards (`4up` / `2up` / `1up`, `a4` / `letter`, optional venue Wi-Fi QR) and vector SVGs:
-   ```bash
-   pnpm qr:cards \
-     --base-url https://photos.yourwedding.com \
-     --wifi-ssid "VenueWiFi" --wifi-password "celebrate" \
-     --layout 4up --paper a4 --out ./qr-cards.html --svg-dir ./qr-svgs
-   ```
-   From a production container without local Node:
-   ```bash
-   docker compose exec app node dist/generate-qr-cards.js --base-url https://photos.yourwedding.com --wifi-ssid "VenueWiFi" --wifi-password "celebrate" --out /data/qr-cards.html
-   docker compose cp app:/data/qr-cards.html ./qr-cards.html
-   ```
-2. Open `qr-cards.html` in Chrome, print 1 test sheet at **100% / Actual size** on **matte cardstock (250–300 gsm)**, and verify scanning on an iPhone and Android phone before printing all tables.
+1. Open `https://photos.yourwedding.com/admin` → **Tables & QR codes**:
+   - Choose paper size (`A4` / `US Letter`), layout (`4-up` / `2-up` / `1-up`), optional card title/subtitle, and optional Venue Wi-Fi QR details.
+   - Click **Print all QR cards** (or **Print** on a single table, or **Show QR** → **Download SVG** for Canva/print shops). The cards automatically use your live site URL.
+2. Print 1 test sheet from Chrome at **100% / Actual size** on **matte cardstock (250–300 gsm)**, and verify scanning on an iPhone and Android phone before printing all tables.
 3. At the venue:
    - Place the 4G/5G router high in the room (`>= 5` Mbps upload, 10–20 GB data bundle + activated backup SIM).
    - Connect display laptop to AC power + 1080p HDMI (spare cable in bag, OS sleep & auto-updates off) and launch Chrome kiosk:

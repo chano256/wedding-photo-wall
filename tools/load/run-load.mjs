@@ -12,7 +12,6 @@ const Database = require('better-sqlite3');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVER_DIST = path.join(ROOT, 'apps/server/dist/index.js');
-const SEED_DIST = path.join(ROOT, 'apps/server/dist/seed-tables.js');
 const K6_SCRIPT = path.join(ROOT, 'tools/load/wedding-load.js');
 const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || 'load-test-passcode-12';
 const FULL_MODE = process.argv.includes('--full');
@@ -97,16 +96,6 @@ try {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  const seed = await runCommand('node', [SEED_DIST, '--count', '10'], {
-    ...process.env,
-    DATABASE_PATH: dbPath,
-  });
-  if (seed.code !== 0) throw new Error(`seed-tables exited with ${seed.code}`);
-
-  const dbRead = new Database(dbPath, { readonly: true });
-  const tableCode = dbRead.prepare('SELECT code FROM seating_tables ORDER BY id LIMIT 1').get().code;
-  dbRead.close();
-
   const serverEnv = {
     ...process.env,
     NODE_ENV: 'production',
@@ -132,6 +121,23 @@ try {
   serverChild.stderr?.on('data', (d) => (serverLogs += d.toString()));
 
   await waitForHealth(baseUrl);
+
+  const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ passcode: ADMIN_PASSCODE }),
+  });
+  if (!loginRes.ok) throw new Error(`admin login failed: ${loginRes.status}`);
+  const adminCookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+  const tablesRes = await fetch(`${baseUrl}/api/admin/tables`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: adminCookie },
+    body: JSON.stringify({ count: 10 }),
+  });
+  if (!tablesRes.ok) throw new Error(`create tables failed: ${tablesRes.status}`);
+  const { tables } = await tablesRes.json();
+  const tableCode = tables[0].code;
 
   const rssBaselineMb = await readRssMb(serverChild.pid);
   const rssSamples = rssBaselineMb ? [rssBaselineMb] : [];

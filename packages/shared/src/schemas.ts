@@ -78,6 +78,17 @@ export const adminLoginSchema = z.object({
 export const moderationActionSchema = z.enum(['approve', 'hide']);
 export type ModerationAction = z.infer<typeof moderationActionSchema>;
 
+export const tableCreateSchema = z
+  .object({
+    count: z
+      .number()
+      .int('Enter a whole number of tables')
+      .min(1, 'Enter at least 1 table')
+      .max(LIMITS.maxTables, `At most ${LIMITS.maxTables} tables are supported`),
+  })
+  .strict();
+export type TableCreate = z.infer<typeof tableCreateSchema>;
+
 export const tableRenameSchema = z
   .object({
     label: z

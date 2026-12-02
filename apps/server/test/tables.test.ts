@@ -4,6 +4,7 @@ import {
   buildTableUrl,
   CODE_ALPHABET,
   CODE_LENGTH,
+  createTables,
   generateTableCode,
   listTables,
   MAX_TABLES,
@@ -96,6 +97,28 @@ describe('seedTables', () => {
     };
     expect(() => seedTables(db, { count: 5 }, flaky)).toThrow('boom');
     expect(listTables(db)).toEqual([]);
+  });
+});
+
+describe('createTables', () => {
+  it('creates Table 1..N on an empty database and appends after existing tables', () => {
+    const db = freshDb();
+    const first = createTables(db, 3);
+    expect(first.map((t) => t.label)).toEqual(['Table 1', 'Table 2', 'Table 3']);
+
+    // Rename Table 1 to a custom label, then add 2 more tables: should continue at Table 4, Table 5.
+    db.prepare('UPDATE seating_tables SET label = ? WHERE id = ?').run('Head Table', first[0]!.id);
+    const second = createTables(db, 2);
+    expect(second.map((t) => t.label)).toEqual(['Table 4', 'Table 5']);
+    expect(listTables(db).map((t) => t.label)).toEqual(['Head Table', 'Table 2', 'Table 3', 'Table 4', 'Table 5']);
+  });
+
+  it('enforces count bounds and the total MAX_TABLES ceiling', () => {
+    const db = freshDb();
+    expect(() => createTables(db, 0)).toThrow(/count/);
+    expect(() => createTables(db, -1)).toThrow(/count/);
+    createTables(db, MAX_TABLES);
+    expect(() => createTables(db, 1)).toThrow(/at most/);
   });
 });
 

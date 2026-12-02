@@ -13,7 +13,7 @@ import {
 } from '@wedding/shared';
 import MediaCard from '../components/MediaCard.vue';
 import { useFeaturedUploader } from '../composables/useFeaturedUploader';
-import { adminApi } from '../lib/admin-api';
+import { adminApi, buildQrCardsUrl, tableQrSvgUrl, type QrCardsPrintOptions } from '../lib/admin-api';
 import { ApiError } from '../lib/errors';
 import { validateLoopSettings, type LoopSettingsDraft } from '../lib/loop-settings';
 import { mediaPreviewUrl } from '../lib/media';
@@ -285,10 +285,113 @@ const tables = ref<AdminTable[]>([]);
 const tableDrafts = ref<Record<number, string>>({});
 const tableBusy = ref<Record<number, boolean>>({});
 const tableFeedback = ref<Record<number, { ok: boolean; text: string }>>({});
+const newTableCount = ref<number>(10);
+const creatingTables = ref(false);
+const createTablesFeedback = ref<{ ok: boolean; text: string } | null>(null);
+
+const qrPrint = ref<{
+  paper: NonNullable<QrCardsPrintOptions['paper']>;
+  layout: NonNullable<QrCardsPrintOptions['layout']>;
+  title: string;
+  subtitle: string;
+  wifiSsid: string;
+  wifiPassword: string;
+  wifiSecurity: NonNullable<QrCardsPrintOptions['wifiSecurity']>;
+}>({
+  paper: 'a4',
+  layout: '4up',
+  title: '',
+  subtitle: '',
+  wifiSsid: '',
+  wifiPassword: '',
+  wifiSecurity: 'WPA',
+});
+
+const qrModalDialog = ref<HTMLDialogElement | null>(null);
+const qrModalTable = ref<AdminTable | null>(null);
+
+const allQrCardsUrl = computed(() =>
+  buildQrCardsUrl({
+    paper: qrPrint.value.paper,
+    layout: qrPrint.value.layout,
+    title: qrPrint.value.title,
+    subtitle: qrPrint.value.subtitle,
+    wifiSsid: qrPrint.value.wifiSsid,
+    wifiPassword: qrPrint.value.wifiPassword,
+    wifiSecurity: qrPrint.value.wifiSecurity,
+  }),
+);
+
+function singleQrCardUrl(tableId: number): string {
+  return buildQrCardsUrl({
+    tableId,
+    paper: qrPrint.value.paper,
+    layout: '1up',
+    title: qrPrint.value.title,
+    subtitle: qrPrint.value.subtitle,
+    wifiSsid: qrPrint.value.wifiSsid,
+    wifiPassword: qrPrint.value.wifiPassword,
+    wifiSecurity: qrPrint.value.wifiSecurity,
+  });
+}
+
+function tableShareUrl(code: string): string {
+  return `${window.location.origin}/t/${code}`;
+}
+
+async function openQrModal(table: AdminTable) {
+  qrModalTable.value = table;
+  await nextTick();
+  qrModalDialog.value?.showModal();
+}
+
+function closeQrModal() {
+  qrModalDialog.value?.close();
+  qrModalTable.value = null;
+}
+
+function onQrDialogBackdropClick(event: MouseEvent) {
+  if (event.target === qrModalDialog.value) {
+    closeQrModal();
+  }
+}
 
 function syncTables(next: AdminTable[]) {
   tables.value = next;
   tableDrafts.value = Object.fromEntries(next.map((t) => [t.id, t.label]));
+  if (next.length > 0 && newTableCount.value === 10) {
+    newTableCount.value = 1;
+  }
+}
+
+async function createNewTables() {
+  if (creatingTables.value) return;
+  const count = Math.trunc(Number(newTableCount.value));
+  if (!Number.isFinite(count) || count < 1 || count > LIMITS.maxTables) {
+    createTablesFeedback.value = {
+      ok: false,
+      text: `Enter a whole number between 1 and ${LIMITS.maxTables}.`,
+    };
+    return;
+  }
+  creatingTables.value = true;
+  createTablesFeedback.value = null;
+  try {
+    const result = await adminApi.createTables(count);
+    syncTables(result.tables);
+    createTablesFeedback.value = {
+      ok: true,
+      text: `Created ${result.created.length} ${result.created.length === 1 ? 'table' : 'tables'}.`,
+    };
+  } catch (e) {
+    handleFailure(e);
+    createTablesFeedback.value = {
+      ok: false,
+      text: e instanceof ApiError ? e.message : 'Could not create tables.',
+    };
+  } finally {
+    creatingTables.value = false;
+  }
 }
 
 async function saveTableLabel(table: AdminTable) {
@@ -606,20 +709,144 @@ const emptyText = computed(
         </div>
       </section>
 
-      <details v-if="tables.length > 0" class="mt-4 rounded-xl border border-line bg-white p-4">
+      <details :open="tables.length === 0" class="mt-4 rounded-xl border border-line bg-white p-4">
         <summary class="cursor-pointer text-sm font-semibold text-muted">
-          Tables &amp; QR links ({{ tables.length }}) — rename labels (max {{ LIMITS.maxTableLabelLength }} chars)
+          Tables &amp; QR codes ({{ tables.length }}) — create tables, rename, and print cards
         </summary>
         <p class="mt-2 text-xs text-muted">
-          Printed QR codes stay the same when you rename a table (for example, changing "Table 1" to "Family").
+          Enter how many tables to add, rename them anytime (printed QR codes stay the same), and print sheets straight from this page.
         </p>
-        <ul class="mt-3 flex flex-col gap-2">
+
+        <form class="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-line bg-paper/40 p-3" @submit.prevent="createNewTables">
+          <label class="flex flex-col gap-1 text-xs text-muted">
+            <span>Number of tables to add</span>
+            <input
+              v-model.number="newTableCount"
+              type="number"
+              min="1"
+              :max="LIMITS.maxTables"
+              required
+              class="min-h-10 w-36 rounded-lg border border-line bg-white px-3 text-sm text-ink"
+            />
+          </label>
+          <button
+            type="submit"
+            class="min-h-10 rounded-lg bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50"
+            :disabled="creatingTables"
+          >
+            {{ creatingTables ? 'Creating…' : 'Create tables' }}
+          </button>
+          <span
+            v-if="createTablesFeedback?.text"
+            class="text-xs font-medium"
+            :class="createTablesFeedback.ok ? 'text-accent' : 'text-red-700'"
+            role="status"
+          >
+            {{ createTablesFeedback.text }}
+          </span>
+        </form>
+
+        <div v-if="tables.length > 0" class="mt-3 rounded-lg border border-line p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold">Print QR cards</h3>
+              <p class="text-xs text-muted">
+                Opens a print-ready sheet for <code>{{ tableShareUrl('…') }}</code> (use your browser's Print or Save as PDF).
+              </p>
+            </div>
+            <a
+              :href="allQrCardsUrl"
+              target="_blank"
+              rel="noopener"
+              class="inline-flex min-h-10 items-center justify-center rounded-lg bg-ink px-4 text-sm font-semibold text-white"
+            >
+              Print all QR cards ({{ tables.length }})
+            </a>
+          </div>
+
+          <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <label class="flex flex-col gap-1 text-xs text-muted">
+              <span>Paper</span>
+              <select v-model="qrPrint.paper" class="min-h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink">
+                <option value="a4">A4</option>
+                <option value="letter">US Letter</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-muted">
+              <span>Cards per sheet</span>
+              <select v-model="qrPrint.layout" class="min-h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink">
+                <option value="4up">4 per sheet (2×2)</option>
+                <option value="2up">2 per sheet</option>
+                <option value="1up">1 per sheet (large)</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-muted">
+              <span>Card title (optional)</span>
+              <input
+                v-model="qrPrint.title"
+                type="text"
+                maxlength="80"
+                placeholder="Share Your Moments"
+                class="min-h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink"
+              />
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-muted">
+              <span>Subtitle (optional)</span>
+              <input
+                v-model="qrPrint.subtitle"
+                type="text"
+                maxlength="140"
+                placeholder="Scan to add photos & 10s videos"
+                class="min-h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink"
+              />
+            </label>
+          </div>
+
+          <details class="mt-2">
+            <summary class="cursor-pointer text-xs font-medium text-muted">
+              Optional: include Venue Wi-Fi QR on cards
+            </summary>
+            <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label class="flex flex-col gap-1 text-xs text-muted">
+                <span>Wi-Fi network name (SSID)</span>
+                <input
+                  v-model="qrPrint.wifiSsid"
+                  type="text"
+                  maxlength="64"
+                  placeholder="Wedding-Guest-WiFi"
+                  class="min-h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink"
+                />
+              </label>
+              <label class="flex flex-col gap-1 text-xs text-muted">
+                <span>Wi-Fi password</span>
+                <input
+                  v-model="qrPrint.wifiPassword"
+                  type="text"
+                  maxlength="128"
+                  :disabled="qrPrint.wifiSecurity === 'nopass'"
+                  placeholder="Optional if open"
+                  class="min-h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink disabled:opacity-50"
+                />
+              </label>
+              <label class="flex flex-col gap-1 text-xs text-muted">
+                <span>Security</span>
+                <select v-model="qrPrint.wifiSecurity" class="min-h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink">
+                  <option value="WPA">WPA / WPA2 / WPA3</option>
+                  <option value="WEP">WEP</option>
+                  <option value="nopass">Open (no password)</option>
+                </select>
+              </label>
+            </div>
+          </details>
+        </div>
+
+        <ul v-if="tables.length > 0" class="mt-3 flex flex-col gap-2">
           <li
             v-for="t in tables"
             :key="t.id"
             class="flex flex-col gap-2 rounded-lg border border-line p-2 sm:flex-row sm:items-center"
           >
-            <div class="min-w-0 sm:w-44">
+            <div class="min-w-0 sm:w-36">
               <code class="text-xs font-semibold text-muted">/t/{{ t.code }}</code>
             </div>
             <form class="flex flex-1 items-center gap-2" @submit.prevent="saveTableLabel(t)">
@@ -638,6 +865,23 @@ const emptyText = computed(
                 Save
               </button>
             </form>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                class="min-h-10 rounded-lg border border-line px-3 text-sm font-medium"
+                @click="openQrModal(t)"
+              >
+                Show QR
+              </button>
+              <a
+                :href="singleQrCardUrl(t.id)"
+                target="_blank"
+                rel="noopener"
+                class="inline-flex min-h-10 items-center rounded-lg border border-line px-3 text-sm font-medium"
+              >
+                Print
+              </a>
+            </div>
             <span
               v-if="tableFeedback[t.id]?.text"
               class="text-xs"
@@ -648,6 +892,46 @@ const emptyText = computed(
           </li>
         </ul>
       </details>
+
+      <dialog
+        ref="qrModalDialog"
+        class="m-auto w-[min(92vw,24rem)] rounded-2xl border border-line bg-white p-5 text-ink shadow-xl backdrop:bg-black/50"
+        @click="onQrDialogBackdropClick"
+        @close="qrModalTable = null"
+      >
+        <div v-if="qrModalTable" class="flex flex-col items-center text-center">
+          <h2 class="text-lg font-semibold">{{ qrModalTable.label }}</h2>
+          <p class="mt-1 break-all text-xs text-muted">{{ tableShareUrl(qrModalTable.code) }}</p>
+          <img
+            :src="tableQrSvgUrl(qrModalTable.id)"
+            :alt="`QR code for ${qrModalTable.label}`"
+            class="mt-4 h-64 w-64 rounded-lg border border-line bg-white p-2"
+          />
+          <div class="mt-4 flex w-full flex-wrap justify-center gap-2">
+            <a
+              :href="singleQrCardUrl(qrModalTable.id)"
+              target="_blank"
+              rel="noopener"
+              class="inline-flex min-h-11 items-center justify-center rounded-lg bg-ink px-4 text-sm font-semibold text-white"
+            >
+              Print card
+            </a>
+            <a
+              :href="tableQrSvgUrl(qrModalTable.id, true)"
+              class="inline-flex min-h-11 items-center justify-center rounded-lg border border-line px-4 text-sm font-medium"
+            >
+              Download SVG
+            </a>
+            <button
+              type="button"
+              class="min-h-11 rounded-lg border border-line px-4 text-sm font-medium"
+              @click="closeQrModal"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </dialog>
 
       <section v-if="screens.length > 0" class="mt-4 rounded-xl border border-line bg-white p-3" aria-label="Venue screens">
         <h2 class="text-sm font-semibold text-muted">On the big screen now</h2>

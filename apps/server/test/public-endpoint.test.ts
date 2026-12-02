@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../src/config';
-import { parsePublicPort, publicEndpointFromRequest } from '../src/public-endpoint';
+import { originFromRequest, parsePublicPort, publicEndpointFromRequest } from '../src/public-endpoint';
 
 /** Run the helper against a real request, as a route would. */
 async function endpointFor(headers: Record<string, string>, url = 'http://localhost:3000/x', port = 9000) {
@@ -46,5 +46,33 @@ describe('parsePublicPort', () => {
   it('reads a valid port and rejects nonsense', () => {
     expect(parsePublicPort({ S3_PUBLIC_PORT: '9000' })).toBe(9000);
     for (const bad of ['abc', '0', '70000', '90.5']) expect(() => parsePublicPort({ S3_PUBLIC_PORT: bad })).toThrow(ConfigError);
+  });
+});
+
+describe('originFromRequest', () => {
+  async function originFor(headers: Record<string, string>, url = 'http://localhost:3000/x') {
+    let result = '';
+    const app = new Hono();
+    app.get('/x', (c) => {
+      result = originFromRequest(c);
+      return c.text('ok');
+    });
+    await app.request(url, { headers });
+    return result;
+  }
+
+  it('preserves forwarded host and port for LAN dev and HTTPS production', async () => {
+    expect(await originFor({ 'x-forwarded-host': '172.20.10.8:5173', host: 'localhost:3000' })).toBe(
+      'http://172.20.10.8:5173',
+    );
+    expect(await originFor({ host: 'allanandvaline.com', 'x-forwarded-proto': 'https' })).toBe(
+      'https://allanandvaline.com',
+    );
+  });
+
+  it('falls back to the request URL origin when host headers are malformed', async () => {
+    expect(await originFor({ 'x-forwarded-host': 'evil.example/path' }, 'http://localhost:3000/x')).toBe(
+      'http://localhost:3000',
+    );
   });
 });

@@ -29,18 +29,9 @@ Open http://localhost:3000 (Docker) or http://localhost:5173 (`pnpm dev`). `pnpm
 
 ## Create seating tables & test on a real phone
 1. Put your phone on the same Wi-Fi and run `pnpm lan-ip` to find your Wi-Fi IP.
-2. Seed tables and print a scannable Table 1 QR code:
-   - **Docker:**
-     ```bash
-     docker compose -f docker-compose.yml -f docker-compose.dev.yml exec app node dist/seed-tables.js --count 5 --base-url http://<LAN-IP>:3000
-     docker compose -f docker-compose.yml -f docker-compose.dev.yml exec app node dist/seed-tables.js --list --only "Table 1" --qr --base-url http://<LAN-IP>:3000
-     ```
-   - **`pnpm dev`:**
-     ```bash
-     pnpm seed:tables --count 25 --extra "Head table"
-     pnpm seed:tables --list --only "Table 1" --qr --base-url http://<LAN-IP>:5173
-     ```
-3. With `S3_PUBLIC_PORT=9000` in `.env`, presigned upload/image links automatically use your LAN IP. Make sure your host firewall allows ports `3000` (or `5173`) and `9000` on Wi-Fi.
+2. Open `http://<LAN-IP>:3000/admin` (Docker) or `http://<LAN-IP>:5173/admin` (`pnpm dev`) and sign in with `ADMIN_PASSCODE`.
+3. In **Tables & QR codes**, enter the number of tables to create, rename any table if you like, and click **Show QR** (to scan directly from your laptop screen) or **Print all QR cards** (to print / save PDF sheets).
+4. With `S3_PUBLIC_PORT=9000` in `.env`, presigned upload/image links automatically use your LAN IP. Make sure your host firewall allows ports `3000` (or `5173`) and `9000` on Wi-Fi.
 
 ## Moderation & display
 - **Admin:** open `/admin` and sign in with `ADMIN_PASSCODE`. Approve puts an item on screen; **Hide** removes it from the screen while keeping every original file in storage; **Pin** jumps an item next; **Pause uploads** closes guest uploads temporarily.
@@ -57,8 +48,6 @@ Open http://localhost:3000 (Docker) or http://localhost:5173 (`pnpm dev`). `pnpm
 | `pnpm storage:init` | Create bucket and apply CORS (local storage or R2) |
 | `pnpm storage:smoke` | End-to-end storage verification |
 | `pnpm lan-ip` | Print LAN addresses for phone testing |
-| `pnpm seed:tables` | Create/list table QR links |
-| `pnpm qr:cards` | Generate printable HTML table QR cards and optional SVGs |
 | `pnpm media:list` | List uploaded items from SQLite |
 | `pnpm db:backup` | Run a hot SQLite `.backup` snapshot |
 | `pnpm media:export` | Export media files, JSON/CSV manifests, and `wedding.db` |

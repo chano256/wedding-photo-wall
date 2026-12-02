@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createAdminApi } from '../src/lib/admin-api';
+import { buildQrCardsUrl, createAdminApi, tableQrSvgUrl } from '../src/lib/admin-api';
 import { ApiError } from '../src/lib/errors';
 
 const json = (status: number, body: unknown) =>
@@ -101,5 +101,35 @@ describe('admin api client', () => {
     expect(r.calls[3]?.url).toBe('/api/admin/tables/1');
     expect(r.calls[3]?.init?.method).toBe('PATCH');
     expect(r.body(3)).toEqual({ label: 'Family' });
+  });
+
+  it('creates tables and builds QR SVG and printable card URLs', async () => {
+    const r = recorder();
+    await r.api.createTables(12);
+    expect(r.calls[0]?.url).toBe('/api/admin/tables');
+    expect(r.calls[0]?.init?.method).toBe('POST');
+    expect(r.body(0)).toEqual({ count: 12 });
+
+    expect(tableQrSvgUrl(7)).toBe('/api/admin/tables/7/qr.svg');
+    expect(tableQrSvgUrl(7, true)).toBe('/api/admin/tables/7/qr.svg?download=1');
+    expect(buildQrCardsUrl()).toBe('/api/admin/tables/qr-cards');
+    expect(
+      buildQrCardsUrl({
+        tableId: 3,
+        paper: 'letter',
+        layout: '1up',
+        title: '  Allan & Valine  ',
+        wifiSsid: 'VenueNet',
+        wifiPassword: 'pw',
+        wifiSecurity: 'WPA',
+      }),
+    ).toBe('/api/admin/tables/qr-cards?tableId=3&paper=letter&layout=1up&title=Allan+%26+Valine&wifiSsid=VenueNet&wifiSecurity=WPA&wifiPassword=pw');
+    expect(
+      buildQrCardsUrl({
+        wifiSsid: 'OpenNet',
+        wifiPassword: 'ignored',
+        wifiSecurity: 'nopass',
+      }),
+    ).toBe('/api/admin/tables/qr-cards?wifiSsid=OpenNet&wifiSecurity=nopass');
   });
 });
