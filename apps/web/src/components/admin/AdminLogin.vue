@@ -8,15 +8,16 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
-  submit: [passcode: string];
+  submit: [payload: { username: string; passcode: string }];
 }>();
 
+const username = ref('');
 const passcode = ref('');
 const reveal = ref(false);
 
 function onSubmit() {
   if (!passcode.value) return;
-  emit('submit', passcode.value);
+  emit('submit', { username: username.value, passcode: passcode.value });
 }
 </script>
 
@@ -61,6 +62,21 @@ function onSubmit() {
 
       <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
         <label class="flex flex-col gap-1.5">
+          <span class="text-sm font-medium">
+            Username <span class="font-normal text-[var(--adm-muted)]">(optional for Couple)</span>
+          </span>
+          <input
+            v-model="username"
+            type="text"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="Leave blank for Couple, or enter yours"
+            class="min-h-12 w-full rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] px-3.5 text-base text-[var(--adm-ink)] placeholder:text-[var(--adm-muted)]/70"
+          />
+        </label>
+
+        <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">Passcode</span>
           <div class="relative flex items-center">
             <input
@@ -68,7 +84,7 @@ function onSubmit() {
               :type="reveal ? 'text' : 'password'"
               autocomplete="current-password"
               required
-              placeholder="Enter admin passcode"
+              placeholder="Enter passcode"
               class="min-h-12 w-full rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] py-2.5 pl-3.5 pr-16 text-base text-[var(--adm-ink)] placeholder:text-[var(--adm-muted)]/70"
             />
             <button

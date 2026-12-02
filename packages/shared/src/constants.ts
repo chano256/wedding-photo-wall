@@ -22,6 +22,9 @@ export const MEDIA_STATUSES = [
 ] as const;
 export type MediaStatus = (typeof MEDIA_STATUSES)[number];
 
+export const USER_ROLES = ['super', 'moderator'] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+
 export const LIMITS = {
   maxVideoSeconds: 10,
   maxVideoBytes: 50 * 1024 * 1024,
@@ -36,6 +39,9 @@ export const LIMITS = {
   featuredEveryNMax: 20,
   photoSecondsMin: 3,
   photoSecondsMax: 60,
+  minModeratorPasscodeLength: 6,
+  maxUsernameLength: 32,
+  maxDisplayNameLength: 50,
 } as const;
 
 /**

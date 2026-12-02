@@ -31,7 +31,7 @@ function insertMedia(
 describe('migrations', () => {
   it('creates the expected tables', () => {
     expect(tableNames(freshDb())).toEqual(
-      expect.arrayContaining(['seating_tables', 'media', 'settings', 'jobs', 'schema_migrations']),
+      expect.arrayContaining(['seating_tables', 'media', 'settings', 'jobs', 'users', 'schema_migrations']),
     );
   });
 

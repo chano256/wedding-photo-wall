@@ -71,8 +71,52 @@ export type FeaturedInitParsed = z.output<typeof featuredInitSchema>;
 const mediaId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/, 'Not a valid media id');
 
 export const adminLoginSchema = z.object({
+  username: z.string().trim().max(40).optional(),
   passcode: z.string().min(1).max(200),
 });
+
+export const userCreateSchema = z
+  .object({
+    username: z
+      .string()
+      .trim()
+      .min(2, 'Username must be at least 2 characters')
+      .max(LIMITS.maxUsernameLength, `Username is too long (max ${LIMITS.maxUsernameLength} characters)`)
+      .regex(/^[a-zA-Z0-9._-]+$/, 'Username may use letters, numbers, ., _ and - only')
+      .transform((s) => s.toLowerCase()),
+    displayName: z
+      .string()
+      .trim()
+      .min(1, 'Name cannot be empty')
+      .max(LIMITS.maxDisplayNameLength, `Name is too long (max ${LIMITS.maxDisplayNameLength} characters)`),
+    passcode: z
+      .string()
+      .min(LIMITS.minModeratorPasscodeLength, `Passcode must be at least ${LIMITS.minModeratorPasscodeLength} characters`)
+      .max(100, 'Passcode is too long (max 100 characters)'),
+  })
+  .strict();
+export type UserCreate = z.input<typeof userCreateSchema>;
+
+export const userUpdateSchema = z
+  .object({
+    displayName: z
+      .string()
+      .trim()
+      .min(1, 'Name cannot be empty')
+      .max(LIMITS.maxDisplayNameLength, `Name is too long (max ${LIMITS.maxDisplayNameLength} characters)`),
+    passcode: z
+      .string()
+      .min(LIMITS.minModeratorPasscodeLength, `Passcode must be at least ${LIMITS.minModeratorPasscodeLength} characters`)
+      .max(100, 'Passcode is too long (max 100 characters)'),
+    disabled: z.boolean(),
+  })
+  .partial()
+  .strict()
+  .refine(
+    (v) => v.displayName !== undefined || v.passcode !== undefined || v.disabled !== undefined,
+    'Provide at least one field to update',
+  );
+export type UserUpdate = z.infer<typeof userUpdateSchema>;
 
 /** approve: show it. hide: stop showing it (reversible). Nothing is deleted from the admin. */
 export const moderationActionSchema = z.enum(['approve', 'hide']);

@@ -6,11 +6,15 @@ import {
   type AdminDisplayScreen,
   type AdminListStatus,
   type AdminMediaItem,
+  type AdminSessionUser,
   type AdminTable,
+  type AdminUser,
   type AppSettings,
   type MediaStatus,
   type ModerationAction,
   type SettingsPatch,
+  type UserCreate,
+  type UserUpdate,
 } from '@wedding/shared';
 import MediaCard from '../components/MediaCard.vue';
 import AdminLiveScreens from '../components/admin/AdminLiveScreens.vue';
@@ -20,12 +24,13 @@ import FeaturedPanel from '../components/admin/FeaturedPanel.vue';
 import LoopSettingsPanel from '../components/admin/LoopSettingsPanel.vue';
 import MediaLightbox from '../components/admin/MediaLightbox.vue';
 import TablesQrPanel from '../components/admin/TablesQrPanel.vue';
+import UsersPanel from '../components/admin/UsersPanel.vue';
 import { useFeaturedUploader } from '../composables/useFeaturedUploader';
 import { adminApi } from '../lib/admin-api';
 import { ApiError } from '../lib/errors';
 
 type Phase = 'checking' | 'disabled' | 'login' | 'ready';
-type WorkspaceSection = 'moderate' | 'featured' | 'tables' | 'settings';
+type WorkspaceSection = 'moderate' | 'featured' | 'tables' | 'users' | 'settings';
 type StudioTheme = 'light' | 'dark';
 
 const THEME_STORAGE_KEY = 'wedding-admin-theme';
@@ -49,6 +54,8 @@ function toggleTheme() {
 }
 
 const phase = ref<Phase>('checking');
+const currentUser = ref<AdminSessionUser | null>(null);
+const isSuper = computed(() => currentUser.value?.role === 'super');
 const section = ref<WorkspaceSection>('moderate');
 const featuredPasscodeRequired = ref(false);
 
@@ -56,11 +63,22 @@ const featuredPasscodeRequired = ref(false);
 const loginError = ref('');
 const loggingIn = ref(false);
 
-async function login(passcode: string) {
+function resetSessionState() {
+  stopPolling();
+  inspectId.value = null;
+  confirmApproveOpen.value = false;
+  currentUser.value = null;
+  section.value = 'moderate';
+  tables.value = [];
+  users.value = [];
+}
+
+async function login(payload: { username: string; passcode: string }) {
   loginError.value = '';
   loggingIn.value = true;
   try {
-    await adminApi.login(passcode);
+    const res = await adminApi.login(payload.passcode, payload.username);
+    currentUser.value = res.user ?? (await adminApi.session()).user ?? null;
     await enter();
   } catch (e) {
     loginError.value = e instanceof ApiError ? e.message : 'Something went wrong. Please try again.';
@@ -70,9 +88,7 @@ async function login(passcode: string) {
 }
 
 async function logout() {
-  stopPolling();
-  inspectId.value = null;
-  confirmApproveOpen.value = false;
+  resetSessionState();
   try {
     await adminApi.logout();
   } finally {
@@ -109,9 +125,7 @@ const tabs = computed(() => {
 
 function handleFailure(e: unknown) {
   if (e instanceof ApiError && e.status === 401) {
-    stopPolling();
-    inspectId.value = null;
-    confirmApproveOpen.value = false;
+    resetSessionState();
     phase.value = 'login';
     return;
   }
@@ -164,13 +178,20 @@ function stopPolling() {
 
 async function enter() {
   phase.value = 'ready';
+  section.value = 'moderate';
   try {
-    const [loadedSettings, loadedTables] = await Promise.all([
-      adminApi.getSettings(),
-      adminApi.listTables(),
-    ]);
-    settings.value = loadedSettings;
-    tables.value = loadedTables.tables;
+    if (isSuper.value) {
+      const [loadedSettings, loadedTables, loadedUsers] = await Promise.all([
+        adminApi.getSettings(),
+        adminApi.listTables(),
+        adminApi.listUsers(),
+      ]);
+      settings.value = loadedSettings;
+      tables.value = loadedTables.tables;
+      users.value = loadedUsers.users;
+    } else {
+      settings.value = await adminApi.getSettings();
+    }
   } catch (e) {
     handleFailure(e);
   }
@@ -283,7 +304,7 @@ const settingsBusy = ref(false);
 const loopSaveStatus = ref('');
 
 async function togglePause() {
-  if (!settings.value || settingsBusy.value) return;
+  if (!settings.value || settingsBusy.value || !isSuper.value) return;
   settingsBusy.value = true;
   try {
     settings.value = await adminApi.patchSettings({ uploadsPaused: !settings.value.uploadsPaused });
@@ -295,7 +316,7 @@ async function togglePause() {
 }
 
 async function saveLoopSettings(patch: SettingsPatch) {
-  if (!settings.value || settingsBusy.value) return;
+  if (!settings.value || settingsBusy.value || !isSuper.value) return;
   settingsBusy.value = true;
   loopSaveStatus.value = '';
   try {
@@ -316,7 +337,7 @@ const creatingTables = ref(false);
 const createTablesFeedback = ref<{ ok: boolean; text: string } | null>(null);
 
 async function createNewTables(rawCount: number) {
-  if (creatingTables.value) return;
+  if (creatingTables.value || !isSuper.value) return;
   const count = Math.trunc(Number(rawCount));
   if (!Number.isFinite(count) || count < 1 || count > LIMITS.maxTables) {
     createTablesFeedback.value = {
@@ -346,7 +367,7 @@ async function createNewTables(rawCount: number) {
 }
 
 async function renameTable(table: AdminTable, nextLabel: string) {
-  if (!nextLabel || nextLabel === table.label || tableBusy.value[table.id]) return;
+  if (!nextLabel || nextLabel === table.label || tableBusy.value[table.id] || !isSuper.value) return;
   tableBusy.value = { ...tableBusy.value, [table.id]: true };
   tableFeedback.value = { ...tableFeedback.value, [table.id]: { ok: true, text: '' } };
   try {
@@ -365,6 +386,41 @@ async function renameTable(table: AdminTable, nextLabel: string) {
     };
   } finally {
     tableBusy.value = { ...tableBusy.value, [table.id]: false };
+  }
+}
+
+/* -------------------------------- users -------------------------------- */
+const users = ref<AdminUser[]>([]);
+const usersBusy = ref(false);
+const usersError = ref('');
+
+async function createModerator(body: UserCreate) {
+  if (usersBusy.value || !isSuper.value) return;
+  usersBusy.value = true;
+  usersError.value = '';
+  try {
+    const created = await adminApi.createUser(body);
+    users.value = [created, ...users.value];
+  } catch (e) {
+    handleFailure(e);
+    usersError.value = e instanceof ApiError ? e.message : 'Could not create moderator.';
+  } finally {
+    usersBusy.value = false;
+  }
+}
+
+async function updateModerator(id: number, patch: UserUpdate) {
+  if (usersBusy.value || !isSuper.value) return;
+  usersBusy.value = true;
+  usersError.value = '';
+  try {
+    const updated = await adminApi.updateUser(id, patch);
+    users.value = users.value.map((u) => (u.id === updated.id ? updated : u));
+  } catch (e) {
+    handleFailure(e);
+    usersError.value = e instanceof ApiError ? e.message : 'Could not update moderator.';
+  } finally {
+    usersBusy.value = false;
   }
 }
 
@@ -393,8 +449,10 @@ onMounted(async () => {
     const session = await adminApi.session();
     featuredPasscodeRequired.value = Boolean(session.featuredPasscodeRequired);
     if (!session.enabled) phase.value = 'disabled';
-    else if (session.authenticated) await enter();
-    else phase.value = 'login';
+    else if (session.authenticated) {
+      currentUser.value = session.user ?? null;
+      await enter();
+    } else phase.value = 'login';
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : 'We could not reach the server.';
     phase.value = 'login';
@@ -416,6 +474,7 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
   { key: 'moderate', label: 'Moderate' },
   { key: 'featured', label: 'Featured' },
   { key: 'tables', label: 'Tables & QR' },
+  { key: 'users', label: 'Users' },
   { key: 'settings', label: 'Settings' },
 ];
 </script>
@@ -437,7 +496,7 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
     <template v-else>
       <header class="sticky top-0 z-30 border-b border-[var(--adm-border)] bg-[var(--adm-surface)]/92 backdrop-blur-md">
         <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2.5">
             <h1 class="text-lg font-semibold tracking-tight sm:text-xl">Moderation</h1>
             <span
               v-if="counts.pending > 0"
@@ -445,11 +504,17 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
             >
               {{ counts.pending }} waiting
             </span>
+            <span
+              v-if="currentUser"
+              class="rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface-alt)] px-2.5 py-0.5 text-xs font-medium text-[var(--adm-muted)]"
+            >
+              {{ currentUser.displayName }}
+            </span>
           </div>
 
           <div class="flex items-center gap-2">
             <button
-              v-if="settings"
+              v-if="isSuper && settings"
               type="button"
               class="min-h-10 rounded-xl px-3 text-xs font-semibold transition disabled:opacity-50 sm:text-sm"
               :class="
@@ -463,6 +528,12 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
             >
               {{ settings.uploadsPaused ? 'Uploads paused · Resume' : 'Pause uploads' }}
             </button>
+            <span
+              v-else-if="settings?.uploadsPaused"
+              class="rounded-xl bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-600"
+            >
+              Uploads paused
+            </span>
 
             <button
               type="button"
@@ -506,7 +577,7 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
           </div>
         </div>
 
-        <nav aria-label="Admin sections" class="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2.5">
+        <nav v-if="isSuper" aria-label="Admin sections" class="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 pb-2.5">
           <button
             v-for="w in workspaceTabs"
             :key="w.key"
@@ -523,6 +594,9 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
             {{ w.label }}
             <span v-if="w.key === 'tables' && tables.length > 0" class="ml-1 opacity-70 tabular-nums">
               ({{ tables.length }})
+            </span>
+            <span v-else-if="w.key === 'users' && users.length > 0" class="ml-1 opacity-70 tabular-nums">
+              ({{ users.length }})
             </span>
           </button>
         </nav>
@@ -624,7 +698,7 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
         </template>
 
         <FeaturedPanel
-          v-else-if="section === 'featured'"
+          v-else-if="section === 'featured' && isSuper"
           :passcode-required="featuredPasscodeRequired"
           :items="featuredItems"
           @add="onAddFeatured"
@@ -633,7 +707,7 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
         />
 
         <TablesQrPanel
-          v-else-if="section === 'tables'"
+          v-else-if="section === 'tables' && isSuper"
           :tables="tables"
           :creating-tables="creatingTables"
           :create-feedback="createTablesFeedback"
@@ -643,8 +717,17 @@ const workspaceTabs: { key: WorkspaceSection; label: string }[] = [
           @rename="renameTable"
         />
 
+        <UsersPanel
+          v-else-if="section === 'users' && isSuper"
+          :users="users"
+          :busy="usersBusy"
+          :error="usersError"
+          @create="createModerator"
+          @update="updateModerator"
+        />
+
         <LoopSettingsPanel
-          v-else-if="section === 'settings' && settings"
+          v-else-if="section === 'settings' && isSuper && settings"
           :settings="settings"
           :busy="settingsBusy"
           :save-status="loopSaveStatus"

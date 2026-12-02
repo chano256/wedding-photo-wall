@@ -1,5 +1,5 @@
 // Shapes of the HTTP API, shared by server and web. Types only.
-import type { MediaKind, MediaStatus } from './constants';
+import type { MediaKind, MediaStatus, UserRole } from './constants';
 
 export type UploadRejectionReason = 'empty' | 'too_large' | 'wrong_type';
 
@@ -32,11 +32,32 @@ export interface UploadCompleteResponse {
 
 /* ----------------------------- admin ----------------------------- */
 
+export interface AdminSessionUser {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+}
+
 /** GET /api/admin/session (always 200) */
 export interface AdminSession {
   enabled: boolean;
   authenticated: boolean;
+  user?: AdminSessionUser;
   featuredPasscodeRequired?: boolean;
+}
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  disabled: boolean;
+  createdAt: number;
+}
+
+export interface AdminUserList {
+  users: AdminUser[];
 }
 
 export interface AdminTable {
@@ -72,6 +93,9 @@ export interface AdminMediaItem {
   durationMs: number | null;
   createdAt: number;
   approvedAt: number | null;
+  /** Display name of the user who last approved or hid this item. */
+  moderatedBy: string | null;
+  moderatedAt: number | null;
   /** Temporary link to the display-ready file (or original if not transcoded). */
   url: string;
   /** Temporary link to the JPEG thumbnail/poster frame when available. */

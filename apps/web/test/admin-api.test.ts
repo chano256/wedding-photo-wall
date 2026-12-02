@@ -15,13 +15,27 @@ function recorder(response: () => Response = () => json(200, {})) {
 }
 
 describe('admin api client', () => {
-  it('sends the passcode as JSON', async () => {
+  it('sends the passcode as JSON, with optional username', async () => {
     const r = recorder();
     await r.api.login('correct-horse-battery');
+    await r.api.login('toast-1234', '  sarah  ');
     expect(r.calls[0]?.url).toBe('/api/admin/login');
     expect(r.calls[0]?.init?.method).toBe('POST');
     expect(new Headers(r.calls[0]?.init?.headers).get('content-type')).toBe('application/json');
     expect(r.body(0)).toEqual({ passcode: 'correct-horse-battery' });
+    expect(r.body(1)).toEqual({ username: 'sarah', passcode: 'toast-1234' });
+  });
+
+  it('lists, creates, and updates moderator users', async () => {
+    const r = recorder();
+    await r.api.listUsers();
+    await r.api.createUser({ username: 'sarah', displayName: 'Sarah', passcode: 'toast-1234' });
+    await r.api.updateUser(2, { disabled: true });
+    expect(r.calls.map((c) => c.url)).toEqual(['/api/admin/users', '/api/admin/users', '/api/admin/users/2']);
+    expect(r.calls[1]?.init?.method).toBe('POST');
+    expect(r.body(1)).toEqual({ username: 'sarah', displayName: 'Sarah', passcode: 'toast-1234' });
+    expect(r.calls[2]?.init?.method).toBe('PATCH');
+    expect(r.body(2)).toEqual({ disabled: true });
   });
 
   it('lists a tab with a limit, and moderates by id', async () => {

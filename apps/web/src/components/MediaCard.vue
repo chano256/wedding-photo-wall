@@ -9,6 +9,12 @@ defineEmits<{ approve: []; hide: []; pin: []; inspect: [] }>();
 
 const previewUrl = computed(() => mediaPreviewUrl(props.item));
 const sourceLabel = computed(() => props.item.tableLabel ?? 'Featured');
+const actorLabel = computed(() => {
+  if (!props.item.moderatedBy) return null;
+  if (props.item.status === 'approved') return `Approved by ${props.item.moderatedBy}`;
+  if (props.item.status === 'hidden') return `Hidden by ${props.item.moderatedBy}`;
+  return null;
+});
 </script>
 
 <template>
@@ -77,6 +83,9 @@ const sourceLabel = computed(() => props.item.tableLabel ?? 'Featured');
         </p>
         <p class="mt-0.5 text-xs text-[var(--adm-muted)] tabular-nums">
           {{ timeAgo(item.createdAt, now) }}<template v-if="item.sizeBytes"> · {{ formatBytes(item.sizeBytes) }}</template>
+        </p>
+        <p v-if="actorLabel" class="mt-1 truncate text-[11px] font-medium text-[var(--adm-muted)]">
+          {{ actorLabel }}
         </p>
       </div>
 

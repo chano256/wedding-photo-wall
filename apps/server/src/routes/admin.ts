@@ -8,13 +8,17 @@ import {
   settingsPatchSchema,
   tableCreateSchema,
   tableRenameSchema,
+  userCreateSchema,
+  userUpdateSchema,
   type AdminDisplayState,
   type AdminMediaItem,
   type AdminMediaList,
   type AdminSession,
+  type AdminSessionUser,
   type AdminTable,
   type AdminTableCreateResult,
   type AdminTableList,
+  type AdminUserList,
   type BulkModerationResult,
   type MediaStatus,
   type ModerationAction,
@@ -27,7 +31,22 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AdminConfig } from '../admin/config';
 import { moderate, resultingStatus } from '../admin/moderation';
-import { createSessionToken, safeEqual, SESSION_COOKIE, verifySessionToken } from '../admin/session';
+import {
+  createUserSessionToken,
+  safeEqual,
+  SESSION_COOKIE,
+  verifyUserSessionToken,
+} from '../admin/session';
+import {
+  createModerator,
+  findUserById,
+  findUserByUsername,
+  listModerators,
+  SUPER_USER_ID,
+  toSessionUser,
+  updateModerator,
+  verifyPassword,
+} from '../admin/users';
 import type { DB } from '../db';
 import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
 import { isHttps } from '../device';
@@ -94,10 +113,14 @@ interface MediaRow {
   duration_ms: number | null;
   created_at: number;
   approved_at: number | null;
+  moderated_by_name: string | null;
+  moderated_at: number | null;
   raw_key: string;
   web_key: string | null;
   thumb_key: string | null;
 }
+
+type AdminEnv = { Variables: { user: AdminSessionUser } };
 
 async function readJson(c: Context): Promise<{ ok: true; value: unknown } | { ok: false }> {
   try {
@@ -129,7 +152,7 @@ export function adminRoutes({
   featuredPasscode,
 }: AdminDeps) {
   const makeMediaId = makeId ?? (() => newMediaId(now()));
-  const app = new Hono();
+  const app = new Hono<AdminEnv>();
   const featuredPasscodeRequired = Boolean(featuredPasscode);
 
   app.use('*', async (c, next) => {
@@ -154,12 +177,29 @@ export function adminRoutes({
 
   const { passcode, sessionSecret, sessionTtlMs } = admin;
   const failures = new FailureLimiter(LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS, LOGIN_LOCK_MS);
-  const isAuthenticated = (c: Context) => verifySessionToken(getCookie(c, SESSION_COOKIE), sessionSecret, now());
 
-  const requireAdmin = async (c: Context, next: Next) => {
-    if (!isAuthenticated(c)) return fail(c, 401, 'unauthorized', 'Please log in.');
+  const resolveSessionUser = (c: Context<AdminEnv>): AdminSessionUser | null => {
+    const principal = verifyUserSessionToken(getCookie(c, SESSION_COOKIE), sessionSecret, now());
+    if (!principal) return null;
+    const row = findUserById(db, principal.userId);
+    if (!row || row.role !== principal.role || row.disabled_at !== null) return null;
+    return toSessionUser(row);
+  };
+
+  const requireAdmin = async (c: Context<AdminEnv>, next: Next) => {
+    const user = resolveSessionUser(c);
+    if (!user) return fail(c, 401, 'unauthorized', 'Please log in.');
+    c.set('user', user);
     await next();
   };
+
+  const requireSuper = async (c: Context<AdminEnv>, next: Next) => {
+    if (c.get('user').role !== 'super') {
+      return fail(c, 403, 'forbidden', 'Only the couple (super admin) can do that.');
+    }
+    await next();
+  };
+
   // Mutations must be JSON: a cross-site form cannot send that without a CORS preflight.
   const requireJson = async (c: Context, next: Next) => {
     const mutating = c.req.method !== 'GET' && c.req.method !== 'HEAD';
@@ -169,13 +209,15 @@ export function adminRoutes({
     await next();
   };
 
-  app.get('/session', (c) =>
-    c.json<AdminSession>({
+  app.get('/session', (c) => {
+    const user = resolveSessionUser(c);
+    return c.json<AdminSession>({
       enabled: true,
-      authenticated: isAuthenticated(c),
+      authenticated: user !== null,
+      ...(user ? { user } : {}),
       ...(featuredPasscodeRequired ? { featuredPasscodeRequired: true } : {}),
-    }),
-  );
+    });
+  });
 
   app.post(
     '/login',
@@ -195,22 +237,54 @@ export function adminRoutes({
         return fail(c, 429, 'locked_out', 'Too many wrong attempts. Please wait a minute and try again.', { retryAfterSeconds });
       }
 
-      if (!safeEqual(parsed.data.passcode, passcode)) {
+      const username = parsed.data.username?.trim().toLowerCase() ?? '';
+      let sessionUser: AdminSessionUser | null = null;
+
+      if (!username || username === 'couple') {
+        if (safeEqual(parsed.data.passcode, passcode)) {
+          const superRow = findUserById(db, SUPER_USER_ID);
+          if (superRow && superRow.disabled_at === null) {
+            sessionUser = toSessionUser(superRow);
+          }
+        }
+      } else {
+        const row = findUserByUsername(db, username);
+        if (
+          row &&
+          row.role === 'moderator' &&
+          row.disabled_at === null &&
+          verifyPassword(parsed.data.passcode, row.password_hash)
+        ) {
+          sessionUser = toSessionUser(row);
+        }
+      }
+
+      if (!sessionUser) {
         failures.recordFailure(t);
-        logger.warn('admin login failed: wrong passcode');
-        return fail(c, 401, 'invalid_credentials', 'That passcode was not right.');
+        logger.warn({ username: username || 'couple' }, 'admin login failed: invalid credentials');
+        return fail(
+          c,
+          401,
+          'invalid_credentials',
+          username && username !== 'couple' ? 'That username or passcode was not right.' : 'That passcode was not right.',
+        );
       }
 
       failures.reset();
-      setCookie(c, SESSION_COOKIE, createSessionToken(sessionSecret, t, sessionTtlMs), {
-        path: COOKIE_PATH,
-        httpOnly: true,
-        sameSite: 'Strict',
-        secure: isHttps(c),
-        maxAge: Math.floor(sessionTtlMs / 1000),
-      });
-      logger.info('admin logged in');
-      return c.json({ ok: true });
+      setCookie(
+        c,
+        SESSION_COOKIE,
+        createUserSessionToken(sessionSecret, { userId: sessionUser.id, role: sessionUser.role }, t, sessionTtlMs),
+        {
+          path: COOKIE_PATH,
+          httpOnly: true,
+          sameSite: 'Strict',
+          secure: isHttps(c),
+          maxAge: Math.floor(sessionTtlMs / 1000),
+        },
+      );
+      logger.info({ userId: sessionUser.id, username: sessionUser.username, role: sessionUser.role }, 'admin logged in');
+      return c.json({ ok: true, user: sessionUser });
     },
   );
 
@@ -220,8 +294,12 @@ export function adminRoutes({
   });
 
   // Everything below needs a valid session.
-  for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*', '/tables', '/tables/*'])
+  for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*', '/tables', '/tables/*', '/users', '/users/*'])
     app.use(path, requireAdmin, requireJson);
+
+  // Setup, featured media, tables, and user management belong exclusively to the couple (super admin).
+  for (const path of ['/featured', '/featured/*', '/tables', '/tables/*', '/users', '/users/*'])
+    app.use(path, requireSuper);
 
   const checkFeaturedPasscode = (c: Context) => {
     if (!featuredPasscode) return null;
@@ -245,6 +323,8 @@ export function adminRoutes({
     durationMs: r.duration_ms,
     createdAt: r.created_at,
     approvedAt: r.approved_at,
+    moderatedBy: r.moderated_by_name ?? null,
+    moderatedAt: r.moderated_at ?? null,
     url: await storage.presignGet(r.web_key ?? r.raw_key, undefined, publicEndpoint),
     thumbUrl: r.thumb_key ? await storage.presignGet(r.thumb_key, undefined, publicEndpoint) : null,
   });
@@ -266,8 +346,10 @@ export function adminRoutes({
     }
     const rows = db
       .prepare(
-        `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.duration_ms, m.created_at, m.approved_at, m.raw_key, m.web_key, m.thumb_key
-           FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id
+        `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.duration_ms, m.created_at, m.approved_at, u.display_name AS moderated_by_name, m.moderated_at, m.raw_key, m.web_key, m.thumb_key
+           FROM media m
+           LEFT JOIN seating_tables t ON t.id = m.seating_table_id
+           LEFT JOIN users u ON u.id = m.moderated_by_user_id
           WHERE m.status = @status ${after}
           ORDER BY m.created_at DESC, m.id DESC LIMIT @limit`,
       )
@@ -299,9 +381,10 @@ export function adminRoutes({
       const parsed = bulkModerationSchema.safeParse(body.value);
       if (!parsed.success) return invalid(c, parsed.error);
 
+      const actor = c.get('user');
       const { ids, action } = parsed.data;
-      const outcome: BulkModerationResult = moderate(db, ids, action, now());
-      logger.info({ action, ...outcome }, 'bulk moderation');
+      const outcome: BulkModerationResult = moderate(db, ids, action, now(), actor.id);
+      logger.info({ action, actor: actor.username, ...outcome }, 'bulk moderation');
       return c.json(outcome);
     },
   );
@@ -314,13 +397,14 @@ export function adminRoutes({
         : undefined;
       if (!row) return fail(c, 404, 'not_found', 'We could not find that upload.');
 
-      const outcome = moderate(db, [id], action, now());
+      const actor = c.get('user');
+      const outcome = moderate(db, [id], action, now(), actor.id);
       if (outcome.changed === 0) {
         return fail(c, 409, 'invalid_transition', `That upload cannot be ${resultingStatus(action)} (it is ${row.status}).`, {
           status: row.status,
         });
       }
-      logger.info({ mediaId: id, action }, 'moderated');
+      logger.info({ mediaId: id, action, actor: actor.username }, 'moderated');
       return c.json<ModerationResult>({ id, status: resultingStatus(action) as MediaStatus });
     });
   }
@@ -425,8 +509,11 @@ export function adminRoutes({
         const row = s.current
           ? (db
               .prepare(
-                `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.duration_ms, m.created_at, m.approved_at, m.raw_key, m.web_key, m.thumb_key
-                   FROM media m LEFT JOIN seating_tables t ON t.id = m.seating_table_id WHERE m.id = ?`,
+                `SELECT m.id, m.kind, m.status, m.is_featured, m.pinned_at, m.caption, t.label, m.size_bytes, m.duration_ms, m.created_at, m.approved_at, u.display_name AS moderated_by_name, m.moderated_at, m.raw_key, m.web_key, m.thumb_key
+                   FROM media m
+                   LEFT JOIN seating_tables t ON t.id = m.seating_table_id
+                   LEFT JOIN users u ON u.id = m.moderated_by_user_id
+                  WHERE m.id = ?`,
               )
               .get(s.current) as MediaRow | undefined)
           : undefined;
@@ -454,13 +541,50 @@ export function adminRoutes({
 
   app.get('/settings', (c) => c.json(readSettings(db)));
 
-  app.patch('/settings', async (c) => {
+  app.patch('/settings', requireSuper, async (c) => {
     const body = await readJson(c);
     if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
     const parsed = settingsPatchSchema.safeParse(body.value);
     if (!parsed.success) return invalid(c, parsed.error);
     const updated = writeSettings(db, parsed.data, now());
-    logger.info({ changes: parsed.data }, 'settings changed');
+    logger.info({ changes: parsed.data, actor: c.get('user').username }, 'settings changed');
+    return c.json(updated);
+  });
+
+  /* -------------------------------- users -------------------------------- */
+
+  app.get('/users', (c) => c.json<AdminUserList>({ users: listModerators(db) }));
+
+  app.post('/users', async (c) => {
+    const body = await readJson(c);
+    if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
+    const parsed = userCreateSchema.safeParse(body.value);
+    if (!parsed.success) return invalid(c, parsed.error);
+
+    if (parsed.data.username === 'couple' || findUserByUsername(db, parsed.data.username)) {
+      return fail(c, 409, 'duplicate_username', 'Another user already uses that username.');
+    }
+
+    const created = createModerator(db, parsed.data, now());
+    logger.info({ userId: created.id, username: created.username }, 'moderator user created');
+    return c.json(created, 201);
+  });
+
+  app.patch('/users/:id', async (c) => {
+    const idParam = c.req.param('id');
+    const id = /^\d+$/.test(idParam) ? Number(idParam) : NaN;
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return fail(c, 404, 'not_found', 'We could not find that user.');
+    }
+
+    const body = await readJson(c);
+    if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
+    const parsed = userUpdateSchema.safeParse(body.value);
+    if (!parsed.success) return invalid(c, parsed.error);
+
+    const updated = updateModerator(db, id, parsed.data, now());
+    if (!updated) return fail(c, 404, 'not_found', 'We could not find that user.');
+    logger.info({ userId: updated.id, username: updated.username, disabled: updated.disabled }, 'moderator user updated');
     return c.json(updated);
   });
 

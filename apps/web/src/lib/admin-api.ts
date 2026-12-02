@@ -3,9 +3,12 @@ import type {
   AdminListStatus,
   AdminMediaList,
   AdminSession,
+  AdminSessionUser,
   AdminTable,
   AdminTableCreateResult,
   AdminTableList,
+  AdminUser,
+  AdminUserList,
   AppSettings,
   BulkModerationResult,
   FeaturedInit,
@@ -15,6 +18,8 @@ import type {
   SettingsPatch,
   UploadCompleteResponse,
   UploadInitResponse,
+  UserCreate,
+  UserUpdate,
 } from '@wedding/shared';
 import { createRequest, jsonPost, type Fetch } from './http';
 
@@ -51,9 +56,14 @@ export function tableQrSvgUrl(tableId: number, download = false): string {
   return `/api/admin/tables/${tableId}/qr.svg${download ? '?download=1' : ''}`;
 }
 
+export interface AdminLoginResult {
+  ok: true;
+  user?: AdminSessionUser;
+}
+
 export interface AdminApi {
   session(): Promise<AdminSession>;
-  login(passcode: string): Promise<void>;
+  login(passcode: string, username?: string): Promise<AdminLoginResult>;
   logout(): Promise<void>;
   listMedia(status: AdminListStatus, limit?: number): Promise<AdminMediaList>;
   moderate(id: string, action: ModerationAction): Promise<ModerationResult>;
@@ -68,6 +78,9 @@ export interface AdminApi {
   listTables(): Promise<AdminTableList>;
   createTables(count: number): Promise<AdminTableCreateResult>;
   renameTable(id: number, label: string): Promise<AdminTable>;
+  listUsers(): Promise<AdminUserList>;
+  createUser(body: UserCreate): Promise<AdminUser>;
+  updateUser(id: number, patch: UserUpdate): Promise<AdminUser>;
 }
 
 function featuredHeaders(featuredPasscode?: string): HeadersInit | undefined {
@@ -81,8 +94,10 @@ export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): 
 
   return {
     session: () => request<AdminSession>(`${base}/session`),
-    login: async (passcode) => {
-      await request(`${base}/login`, jsonPost({ passcode }));
+    login: (passcode, username) => {
+      const trimmed = username?.trim();
+      const body = trimmed ? { username: trimmed, passcode } : { passcode };
+      return request<AdminLoginResult>(`${base}/login`, jsonPost(body));
     },
     logout: async () => {
       await request(`${base}/logout`, jsonPost());
@@ -125,6 +140,14 @@ export function createAdminApi(fetchImpl: Fetch = (...args) => fetch(...args)): 
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ label }),
+      }),
+    listUsers: () => request<AdminUserList>(`${base}/users`),
+    createUser: (body) => request<AdminUser>(`${base}/users`, jsonPost(body)),
+    updateUser: (id, patch) =>
+      request<AdminUser>(`${base}/users/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
       }),
   };
 }

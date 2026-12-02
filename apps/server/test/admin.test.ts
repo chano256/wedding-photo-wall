@@ -95,7 +95,11 @@ describe('login and sessions', () => {
     const t = setup();
     expect(await (await t.send('GET', '/api/admin/session')).json()).toEqual({ enabled: true, authenticated: false });
     const cookie = await t.login();
-    expect(await (await t.send('GET', '/api/admin/session', { cookie })).json()).toEqual({ enabled: true, authenticated: true });
+    expect(await (await t.send('GET', '/api/admin/session', { cookie })).json()).toEqual({
+      enabled: true,
+      authenticated: true,
+      user: { id: 1, username: 'couple', displayName: 'Couple', role: 'super' },
+    });
   });
 
   it('sets a locked-down session cookie', async () => {
@@ -614,6 +618,7 @@ describe('featured passcode gate', () => {
       enabled: true,
       authenticated: true,
       featuredPasscodeRequired: true,
+      user: { id: 1, username: 'couple', displayName: 'Couple', role: 'super' },
     });
 
     const body = { kind: 'photo', contentType: 'image/jpeg', sizeBytes: 100 };

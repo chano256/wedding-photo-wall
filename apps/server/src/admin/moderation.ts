@@ -20,7 +20,13 @@ export interface ModerationOutcome {
  * Apply an action to many items at once, in one transaction. Items not in an allowed state (for
  * example already approved, or still uploading) are skipped, never forced.
  */
-export function moderate(db: DB, ids: string[], action: ModerationAction, now: number): ModerationOutcome {
+export function moderate(
+  db: DB,
+  ids: string[],
+  action: ModerationAction,
+  now: number,
+  userId: number | null = null,
+): ModerationOutcome {
   const unique = [...new Set(ids)];
   const allowed = ALLOWED_FROM[action];
   const marks = (n: number) => Array.from({ length: n }, () => '?').join(',');
@@ -28,9 +34,10 @@ export function moderate(db: DB, ids: string[], action: ModerationAction, now: n
   // Hiding also un-pins: a hidden item must not stay queued to be shown next.
   const sql =
     action === 'approve'
-      ? `UPDATE media SET status = 'approved', approved_at = ? WHERE id IN (${marks(unique.length)}) AND status IN (${marks(allowed.length)})`
-      : `UPDATE media SET status = 'hidden', pinned_at = NULL WHERE id IN (${marks(unique.length)}) AND status IN (${marks(allowed.length)})`;
-  const params = action === 'approve' ? [now, ...unique, ...allowed] : [...unique, ...allowed];
+      ? `UPDATE media SET status = 'approved', approved_at = ?, moderated_by_user_id = ?, moderated_at = ? WHERE id IN (${marks(unique.length)}) AND status IN (${marks(allowed.length)})`
+      : `UPDATE media SET status = 'hidden', pinned_at = NULL, moderated_by_user_id = ?, moderated_at = ? WHERE id IN (${marks(unique.length)}) AND status IN (${marks(allowed.length)})`;
+  const params =
+    action === 'approve' ? [now, userId, now, ...unique, ...allowed] : [userId, now, ...unique, ...allowed];
 
   const changed = db.transaction(() => db.prepare(sql).run(...params).changes)();
   return { changed, skipped: unique.length - changed };

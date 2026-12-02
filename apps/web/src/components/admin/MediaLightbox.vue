@@ -99,6 +99,8 @@ onBeforeUnmount(() => {
             {{ timeAgo(item.createdAt, now) }}
             <template v-if="item.sizeBytes"> · {{ formatBytes(item.sizeBytes) }}</template>
             <template v-if="item.durationMs"> · {{ formatDuration(item.durationMs) }}</template>
+            <template v-if="item.moderatedBy && item.status === 'approved'"> · Approved by {{ item.moderatedBy }}</template>
+            <template v-else-if="item.moderatedBy && item.status === 'hidden'"> · Hidden by {{ item.moderatedBy }}</template>
           </p>
         </div>
 
