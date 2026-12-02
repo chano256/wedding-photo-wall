@@ -228,14 +228,22 @@ describe('admin view of the screens', () => {
     t.clock.now += SCREEN_ACTIVE_MS + 1;
     expect((await t.admin('POST', '/api/admin/display/9/next', cookie)).status).toBe(404);
     expect((await t.admin('POST', '/api/admin/display/bad%20name/next', cookie)).status).toBe(404);
+    expect((await t.admin('POST', '/api/admin/display/main/next', cookie)).status).toBe(404);
+    expect((await t.admin('POST', '/api/admin/display/0/next', cookie)).status).toBe(404);
   });
 
-  it('ignores malformed screen and current values instead of failing', async () => {
+  it('ignores non-numeric or out-of-range screen and current values instead of failing', async () => {
     const t = setup();
     const cookie = await t.login();
     expect((await t.playlist('?screen=<script>&current=nope')).res.status).toBe(200);
+    expect((await t.playlist('?screen=main')).res.status).toBe(200);
+    expect((await t.playlist('?screen=0')).res.status).toBe(200);
+    expect((await t.playlist('?screen=02')).res.status).toBe(200);
     const body = (await (await t.admin('GET', '/api/admin/display', cookie)).json()) as AdminDisplayState;
-    expect(body.screens).toMatchObject([{ screen: '1', current: null }]);
+    expect(body.screens).toMatchObject([
+      { screen: '1', current: null },
+      { screen: '2', current: null },
+    ]);
   });
 });
 

@@ -1,7 +1,7 @@
-import type { DisplayItem, DisplayPlaylist } from '@wedding/shared';
+import { normalizeScreenId, type DisplayItem, type DisplayPlaylist } from '@wedding/shared';
 import { Hono, type Context } from 'hono';
 import type { DB } from '../db';
-import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
+import { DisplayState } from '../display-state';
 import { MEDIA_ID_PATTERN } from '../ids';
 import { publicEndpointFromRequest } from '../public-endpoint';
 import { readSettings } from '../settings';
@@ -95,10 +95,9 @@ export function displayRoutes({ db, storage, state, now = Date.now, publicStorag
   });
 
   const readScreen = (c: Context) => {
-    const screenParam = c.req.query('screen') ?? '1';
     const currentParam = c.req.query('current');
     return {
-      screen: SCREEN_NAME_PATTERN.test(screenParam) ? screenParam : '1',
+      screen: normalizeScreenId(c.req.query('screen')),
       current: currentParam && MEDIA_ID_PATTERN.test(currentParam) ? currentParam : null,
     };
   };

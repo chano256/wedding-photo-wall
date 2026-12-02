@@ -230,7 +230,7 @@ export function adminModerate() {
         adminApproved.add(bulkRes.json('changed') || 0);
         const probeId = ids[0];
         for (let attempt = 0; attempt < 10; attempt++) {
-          const pl = http.get(`${BASE_URL}/api/display/playlist?screen=probe`, {
+          const pl = http.get(`${BASE_URL}/api/display/playlist?screen=4`, {
             tags: { name: 'display_playlist' },
           });
           if (pl.status === 200) {

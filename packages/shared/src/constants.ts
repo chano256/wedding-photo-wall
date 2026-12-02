@@ -35,6 +35,7 @@ export const LIMITS = {
   maxCaptionLength: 200,
   maxTableLabelLength: 40,
   maxTables: 200,
+  maxScreens: 50,
   featuredEveryNMin: 1,
   featuredEveryNMax: 20,
   photoSecondsMin: 3,
@@ -104,6 +105,27 @@ export const SETTING_KEYS = [
   'theme_accent',
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
+
+/**
+ * Parse a display screen number (`1`..`LIMITS.maxScreens`).
+ * Returns `null` when missing, non-numeric, or out of range.
+ */
+export function parseScreenNumber(value: string | null | undefined): number | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 48 || code > 57) return null;
+  }
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < 1 || n > LIMITS.maxScreens) return null;
+  return n;
+}
+
+/** Normalize a display screen query param to its canonical numeric string, defaulting to `'1'`. */
+export function normalizeScreenId(value: string | null | undefined): string {
+  return String(parseScreenNumber(value) ?? 1);
+}
 
 /** Values are stored as strings in the `settings` table. Keep in sync with the migrations. */
 export const DEFAULT_SETTINGS: Readonly<Record<SettingKey, string>> = {

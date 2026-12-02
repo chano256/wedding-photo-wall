@@ -5,6 +5,7 @@ import {
   featuredInitSchema,
   LIMITS,
   MEDIA_STATUSES,
+  parseScreenNumber,
   settingsPatchSchema,
   tableCreateSchema,
   tableRenameSchema,
@@ -48,7 +49,7 @@ import {
   verifyPassword,
 } from '../admin/users';
 import type { DB } from '../db';
-import { DisplayState, SCREEN_NAME_PATTERN } from '../display-state';
+import { DisplayState } from '../display-state';
 import { isHttps } from '../device';
 import { sanitizeFolderName } from '../export';
 import { fail } from '../http';
@@ -529,8 +530,9 @@ export function adminRoutes({
 
   // Skip what a screen is showing. The screen notices on its next poll (within a few seconds).
   app.post('/display/:screen/next', (c) => {
-    const screen = c.req.param('screen');
-    if (!SCREEN_NAME_PATTERN.test(screen)) return fail(c, 404, 'not_found', 'We could not find that screen.');
+    const screenNumber = parseScreenNumber(c.req.param('screen'));
+    if (screenNumber === null) return fail(c, 404, 'not_found', 'We could not find that screen.');
+    const screen = String(screenNumber);
     const skip = displayState.skip(screen, now());
     if (skip === null) return fail(c, 404, 'not_found', 'That screen is not connected right now.');
     logger.info({ screen }, 'display: next');

@@ -9,15 +9,15 @@ Launch Chrome or Chromium in full-screen kiosk mode for the wedding photo wall
 with autoplay enabled, crash dialogs suppressed, and an isolated temporary profile.
 
 Options:
-  --screen <name>    Append ?screen=<name> (or &screen=<name>) to the URL
+  --screen <number>  Append ?screen=<number> (or &screen=<number>) to the URL (e.g. 2)
   --browser <path>   Explicit Chrome/Chromium binary path
   --print-cmd        Print the launch command without starting the browser
   -h, --help         Show this help message
 
 Examples:
-  ./scripts/launch-display-kiosk.sh https://photos.yourwedding.com/display
-  ./scripts/launch-display-kiosk.sh --screen main https://photos.yourwedding.com/display
-  ./scripts/launch-display-kiosk.sh --print-cmd https://photos.yourwedding.com/display?screen=side
+  ./scripts/launch-display-kiosk.sh https://photos.yourwedding.com/
+  ./scripts/launch-display-kiosk.sh --screen 2 https://photos.yourwedding.com/
+  ./scripts/launch-display-kiosk.sh --print-cmd https://photos.yourwedding.com/?screen=2
 EOF
 }
 

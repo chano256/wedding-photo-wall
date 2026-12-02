@@ -6,6 +6,8 @@ import {
   featuredInitSchema,
   LIMITS,
   normalizeHexColor,
+  normalizeScreenId,
+  parseScreenNumber,
   settingsPatchSchema,
   THEME_PRESETS,
   uploadInitSchema,
@@ -72,6 +74,33 @@ describe('theme helpers', () => {
     expect(contrastInkForHex('#7a263a')).toBe('#ffffff');
     expect(contrastInkForHex('#f6e27f')).toBe('#1c1917');
     expect(contrastInkForHex('#f8d7da')).toBe('#1c1917');
+  });
+});
+
+describe('screen number helpers', () => {
+  it('parses positive integers up to LIMITS.maxScreens and rejects non-numeric or out-of-range values', () => {
+    expect(parseScreenNumber('1')).toBe(1);
+    expect(parseScreenNumber(' 2 ')).toBe(2);
+    expect(parseScreenNumber('03')).toBe(3);
+    expect(parseScreenNumber(String(LIMITS.maxScreens))).toBe(LIMITS.maxScreens);
+
+    expect(parseScreenNumber(null)).toBeNull();
+    expect(parseScreenNumber(undefined)).toBeNull();
+    expect(parseScreenNumber('')).toBeNull();
+    expect(parseScreenNumber('0')).toBeNull();
+    expect(parseScreenNumber('-1')).toBeNull();
+    expect(parseScreenNumber('1.5')).toBeNull();
+    expect(parseScreenNumber('2a')).toBeNull();
+    expect(parseScreenNumber('main')).toBeNull();
+    expect(parseScreenNumber(String(LIMITS.maxScreens + 1))).toBeNull();
+  });
+
+  it('normalizes screen ids and falls back to main screen 1', () => {
+    expect(normalizeScreenId('2')).toBe('2');
+    expect(normalizeScreenId('02')).toBe('2');
+    expect(normalizeScreenId(undefined)).toBe('1');
+    expect(normalizeScreenId('main')).toBe('1');
+    expect(normalizeScreenId('0')).toBe('1');
   });
 });
 

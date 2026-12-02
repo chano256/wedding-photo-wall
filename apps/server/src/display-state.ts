@@ -4,11 +4,11 @@
  * "on screen now" and to press Next. A restart forgets it, and screens simply report again.
  */
 
-export const SCREEN_NAME_PATTERN = /^[A-Za-z0-9_-]{1,20}$/;
+import { LIMITS } from '@wedding/shared';
 
 /** A screen that has not polled for this long is considered gone. */
 export const SCREEN_ACTIVE_MS = 30_000;
-const MAX_SCREENS = 50;
+const MAX_SCREENS = LIMITS.maxScreens;
 
 interface ScreenState {
   current: string | null;

@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { DEFAULT_THEME_ACCENT, type DisplayItem, type DisplayPlaylist } from '@wedding/shared';
+import { DEFAULT_THEME_ACCENT, parseScreenNumber, type DisplayItem, type DisplayPlaylist } from '@wedding/shared';
 import type { CollageSlide } from '../lib/display-collage';
 import { DisplayPlayer } from '../lib/display-player';
 import { createRequest } from '../lib/http';
 import { displayThemeVars } from '../lib/theme';
 
-// /display            first screen
-// /display?screen=2   a second screen: it has its own name (so the admin can skip it) and starts
-//                     a step further along, so neighbouring screens do not show the same photo.
+// /           main screen (screen 1)
+// /?screen=2  a second screen: it has its own number (so the admin can skip it) and starts
+//             a step further along, so neighbouring screens do not show the same photo.
 const params = new URLSearchParams(window.location.search);
-const screen = /^[A-Za-z0-9_-]{1,20}$/.test(params.get('screen') ?? '') ? params.get('screen')! : '1';
-const offset = Math.max(0, (Number.parseInt(screen, 10) || 1) - 1);
+const screenNumber = parseScreenNumber(params.get('screen')) ?? 1;
+const screen = String(screenNumber);
+const offset = screenNumber - 1;
 
 const request = createRequest((...args) => fetch(...args));
 const item = ref<DisplayItem | null>(null);
