@@ -1,7 +1,4 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import QRCode from 'qrcode';
-import { sanitizeFolderName } from './export';
 import { buildTableUrl, type TableRow } from './tables';
 
 export const QR_CARD_PAPERS = ['a4', 'letter'] as const;
@@ -439,50 +436,4 @@ export async function renderQrCardsHtml(opts: QrCardOptions): Promise<string> {
 </body>
 </html>
 `;
-}
-
-/** Atomically write a UTF-8 file via a `.tmp` sibling and rename. */
-export async function writeAtomicFile(filePath: string, content: string): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp`;
-  try {
-    await writeFile(tmpPath, content, 'utf8');
-    await rename(tmpPath, filePath);
-  } finally {
-    await rm(tmpPath, { force: true });
-  }
-}
-
-/**
- * Write standalone `.svg` QR files (one per table plus `wifi.svg` when provided) so they can
- * also be dropped directly into Canva, Figma, or InDesign table-card templates.
- */
-export async function exportQrSvgs(opts: {
-  tables: TableRow[];
-  baseUrl: string;
-  outDir: string;
-  wifi?: WifiConfig;
-}): Promise<string[]> {
-  if (opts.tables.length === 0) {
-    throw new Error('Cannot export SVGs without at least one seating table');
-  }
-
-  await mkdir(opts.outDir, { recursive: true });
-  const written: string[] = [];
-
-  for (const table of opts.tables) {
-    const svg = await renderQrSvg(buildTableUrl(opts.baseUrl, table.code));
-    const filePath = join(opts.outDir, `${sanitizeFolderName(table.label)}_${table.code}.svg`);
-    await writeAtomicFile(filePath, `${svg}\n`);
-    written.push(filePath);
-  }
-
-  if (opts.wifi) {
-    const wifiSvg = await renderQrSvg(buildWifiQrPayload(opts.wifi));
-    const wifiPath = join(opts.outDir, 'wifi.svg');
-    await writeAtomicFile(wifiPath, `${wifiSvg}\n`);
-    written.push(wifiPath);
-  }
-
-  return written;
 }

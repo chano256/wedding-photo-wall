@@ -183,7 +183,7 @@ Admin helper's phone        --> /admin  (passcode) --> approve / hide / featured
 | 6 | Hardening and backups | Stale upload cleanup, SQLite `.backup` + S3 backup, rate limits, Sentry | **Done** |
 | 7 | Local load and chaos testing | All acceptance criteria met | **Done** (local k6 + chaos + 4h display soak verified; full 10-min k6 against Docker/RustFS & real-phone checks pending) |
 | 8 | Cloudflare and DigitalOcean deploy | Tests pass against R2 and the real domain | **Prep done** (`.env.example` + Caddy `docker-compose.yml` + `DEPLOY.md` & `export` CLI ready; live deploy pending credentials) |
-| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | **Prep done** (`qr:cards`, kiosk launcher & venue section in `DEPLOY.md` ready; print & on-site test pending) |
+| 9 | Table QR cards, print, venue test | Cards printed, router and screen verified | **Prep done** (`/admin` table creation & QR card printing, kiosk launcher & venue section in `DEPLOY.md` ready; print & on-site test pending) |
 | 10 | Rehearsal and **feature freeze (3 weeks before wedding)** | No new features after this | **Prep done** (rehearsal & freeze checklist in `DEPLOY.md`; live dry run pending) |
 | 11 | Buffer, runbook, role briefing | Everyone knows their job | **Prep done** (one-page day-of runbook in `RUNBOOK.md`; helper briefing pending) |
 

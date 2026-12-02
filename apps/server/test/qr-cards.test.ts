@@ -1,8 +1,5 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { buildWifiQrPayload, exportQrSvgs, renderQrCardsHtml } from '../src/qr-cards';
+import { describe, expect, it } from 'vitest';
+import { buildWifiQrPayload, renderQrCardsHtml } from '../src/qr-cards';
 import type { TableRow } from '../src/tables';
 
 const TABLES: TableRow[] = [
@@ -104,37 +101,5 @@ describe('renderQrCardsHtml', () => {
     await expect(renderQrCardsHtml({ tables: [], baseUrl: 'https://photos.example.com' })).rejects.toThrow(
       /at least one seating table/i,
     );
-  });
-});
-
-describe('exportQrSvgs', () => {
-  const tempDirs: string[] = [];
-
-  afterEach(async () => {
-    for (const dir of tempDirs.splice(0)) {
-      await fs.rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('writes standalone .svg files for each table plus wifi.svg when provided', async () => {
-    const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wedding-qr-svgs-'));
-    tempDirs.push(outDir);
-
-    const written = await exportQrSvgs({
-      tables: TABLES.slice(0, 2),
-      baseUrl: 'https://photos.example.com',
-      outDir,
-      wifi: { ssid: 'WeddingWiFi', password: 'celebrate' },
-    });
-
-    expect(written).toHaveLength(3);
-    const names = written.map((file) => path.basename(file));
-    expect(names).toEqual(['Table_1_abcdefgh.svg', 'Table_2_jkmnpqrs.svg', 'wifi.svg']);
-
-    for (const file of written) {
-      const content = await fs.readFile(file, 'utf8');
-      expect(content.startsWith('<svg ')).toBe(true);
-      expect(content.trimEnd().endsWith('</svg>')).toBe(true);
-    }
   });
 });

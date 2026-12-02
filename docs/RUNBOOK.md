@@ -37,6 +37,7 @@
   - Tap **Pin** on approved VIP/speech moments to jump them to the front of the screen queue.
   - Tap **Pause uploads** only in an emergency (for example abuse or network saturation).
 - **Screens panel:** If something on the live display needs changing immediately, tap **Next** or **Hide** directly from `/admin` instead of walking to the laptop.
+- **Tables & QR codes panel:** If a table loses its printed card, tap **Show QR** so guests can scan right off your screen (or tap **Print** for a fresh card). If the venue adds an extra table, enter the count and tap **Create tables**, then rename it. *(Note: the **Featured media** section uses a separate VIP passcode kept by Allan.)*
 
 ---
 
@@ -48,4 +49,5 @@
 | **Venue router internet drops** | **Do not close Chrome!** The display keeps looping cached photos/videos automatically. Restart router; if no signal returns in 3 minutes, insert the **backup SIM**. |
 | **Guests say upload failed** | 1. Confirm **Pause uploads** is OFF in `/admin`. 2. Tell guest: upload **1 file at a time**, videos **max 10 seconds / 50 MB**, and wait on confirmation screen. 3. Have guest switch between venue Wi-Fi and mobile data. |
 | **Videos slow to show in Pending** | Normal under a burst — the server transcodes **1 video at a time** (~15–45s each). Photos still enter Pending immediately. |
+| **Table lost QR card / extra table added** | In `/admin` → **Tables & QR codes**: tap **Show QR** so guests can scan off the admin screen (or **Create tables** to add a new table and rename it). |
 | **Whole site unreachable** | Leave cached `/display` loop running (or open local folder of featured photos fullscreen as fallback). The official photographer still captures the night. |

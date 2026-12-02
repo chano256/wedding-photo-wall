@@ -17,6 +17,12 @@ const HOST_HEADER = /^(?<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+
 export function parsePublicPort(env: NodeJS.ProcessEnv = process.env): number | undefined {
   const raw = env.S3_PUBLIC_PORT?.trim();
   if (!raw) return undefined;
+  const publicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim();
+  if (publicEndpoint && /^https:\/\//i.test(publicEndpoint)) {
+    throw new ConfigError(
+      `Invalid configuration:\n  - S3_PUBLIC_PORT cannot be set together with an https S3_PUBLIC_ENDPOINT ("${publicEndpoint}"). Unset S3_PUBLIC_PORT in production.`,
+    );
+  }
   const port = Number(raw);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new ConfigError(`Invalid configuration:\n  - S3_PUBLIC_PORT: "${raw}" is not a port number`);

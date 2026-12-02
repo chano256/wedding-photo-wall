@@ -43,8 +43,12 @@ describe('parsePublicPort', () => {
     expect(parsePublicPort({})).toBeUndefined();
     expect(parsePublicPort({ S3_PUBLIC_PORT: '  ' })).toBeUndefined();
   });
-  it('reads a valid port and rejects nonsense', () => {
+  it('reads a valid port and rejects nonsense or https production endpoints', () => {
     expect(parsePublicPort({ S3_PUBLIC_PORT: '9000' })).toBe(9000);
+    expect(parsePublicPort({ S3_PUBLIC_PORT: '9000', S3_PUBLIC_ENDPOINT: 'http://localhost:9000' })).toBe(9000);
+    expect(() =>
+      parsePublicPort({ S3_PUBLIC_PORT: '9000', S3_PUBLIC_ENDPOINT: 'https://r2.example.com' }),
+    ).toThrow(ConfigError);
     for (const bad of ['abc', '0', '70000', '90.5']) expect(() => parsePublicPort({ S3_PUBLIC_PORT: bad })).toThrow(ConfigError);
   });
 });

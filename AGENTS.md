@@ -5,7 +5,7 @@ Read `docs/PLAN.md` (scope and decisions) and `docs/HANDOFF.md` (current status,
 
 ## Commands
 - `pnpm install` then `pnpm check` (typecheck + tests + build). Run `pnpm check` before declaring any task done.
-- `docker compose up storage` + `pnpm dev`: local storage, server on :3000, web on :5173.
+- `pnpm docker:storage` + `pnpm dev`: local storage, server on :3000, web on :5173.
 - `pnpm storage:smoke`: end-to-end check of the configured S3 backend.
 - `pnpm lan-ip`: LAN address for testing on a real phone.
 

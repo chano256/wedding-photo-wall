@@ -52,12 +52,6 @@ export function buildTableUrl(baseUrl: string, code: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/t/${code}`;
 }
 
-export function toCsv(rows: { label: string; code: string; url: string }[]): string {
-  const cell = (value: string) => (/[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
-  const lines = rows.map((r) => [r.label, r.code, r.url].map(cell).join(','));
-  return ['label,code,url', ...lines].join('\n') + '\n';
-}
-
 export function wantedLabels(options: SeedOptions): string[] {
   const { count, extras = [] } = options;
   if (!Number.isInteger(count) || count < 0 || count > MAX_TABLES) {

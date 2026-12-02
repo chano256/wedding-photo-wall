@@ -9,7 +9,6 @@ import {
   listTables,
   MAX_TABLES,
   seedTables,
-  toCsv,
   wantedLabels,
 } from '../src/tables';
 import { freshDb } from './helpers';
@@ -148,19 +147,9 @@ describe('label uniqueness is enforced by the database', () => {
   });
 });
 
-describe('links and CSV', () => {
+describe('links', () => {
   it('builds URLs without doubled slashes', () => {
     expect(buildTableUrl('http://192.168.1.23:5173', 'abc12345')).toBe('http://192.168.1.23:5173/t/abc12345');
     expect(buildTableUrl('https://wall.example.com//', 'abc12345')).toBe('https://wall.example.com/t/abc12345');
-  });
-
-  it('writes CSV and quotes awkward labels', () => {
-    const csv = toCsv([
-      { label: 'Table 1', code: 'abc12345', url: 'http://x/t/abc12345' },
-      { label: 'Bride, "Groom" & family', code: 'def67890', url: 'http://x/t/def67890' },
-    ]);
-    expect(csv).toBe(
-      'label,code,url\nTable 1,abc12345,http://x/t/abc12345\n"Bride, ""Groom"" & family",def67890,http://x/t/def67890\n',
-    );
   });
 });
