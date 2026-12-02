@@ -45,7 +45,8 @@ export function pickNext(
   if (guest.length === 0 && featured.length === 0) return null;
 
   const n = Number.isFinite(everyN) && everyN >= 1 ? Math.floor(everyN) : 4;
-  const seen = new Set(state.seen);
+  const currentIds = new Set(items.map((i) => i.id));
+  const seen = new Set([...state.seen].filter((id) => currentIds.has(id)));
   const currentlyPinned = new Set(items.filter((i) => i.pinned).map((i) => i.id));
   const playedPins = new Set([...state.playedPins].filter((id) => currentlyPinned.has(id)));
 

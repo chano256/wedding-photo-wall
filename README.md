@@ -92,6 +92,15 @@ CHROME_PATH=/usr/bin/google-chrome S3_ACCESS_KEY=rustfsadmin S3_SECRET_KEY=rustf
 ```
 Screenshots land in `out/`. Exit code 0 means every check passed.
 
+## Load and chaos testing (`tools/load`)
+Requires `pnpm build` and `k6` (`test:load`). Both scripts spin up a throwaway SQLite DB, an in-memory S3 mock, and the compiled server automatically:
+```bash
+pnpm test:chaos          # real-process crash/restart, 507 quota, corrupt upload & outage checks
+pnpm test:load           # quick 200-VU + 50-burst k6 check (~18s) with server RSS monitoring
+pnpm test:load -- --full # full 10-minute reception load profile (200 guests + 50-upload burst)
+```
+To run `k6` against a live Docker/RustFS stack instead, pass `BASE_URL`, `TABLE_CODE`, and `ADMIN_PASSCODE`.
+
 ## Continuous integration
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request: `check` (typecheck, tests, build), `docker-build` (the production image) and `e2e` (RustFS storage, `storage:smoke` and the Chromium test; screenshots are attached to the run). Not yet configured: a linter (none is set up in the project).
 

@@ -128,7 +128,9 @@ export function createStaleUploadCleanup(options: StaleUploadCleanupOptions): St
     start() {
       if (running || intervalMs <= 0) return;
       running = true;
-      scheduleNext();
+      void runOnce().finally(() => {
+        if (running) scheduleNext();
+      });
     },
 
     async stop() {

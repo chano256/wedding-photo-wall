@@ -55,6 +55,30 @@ describe('stable download links', () => {
     expect(url.searchParams.get('X-Amz-Date')).toBe('20261130T203045Z');
     expect(url.searchParams.get('X-Amz-Expires')).toBe('120');
   });
+
+  it('caches rounded-hour URLs per endpoint, rotates on the next hour, and never caches explicit expiries', async () => {
+    let t = Date.parse('2026-11-30T20:10:00Z');
+    const s = createStorage(storageConfig, { now: () => t });
+
+    const a1 = await s.presignGet('web/a.jpg');
+    const a2 = await s.presignGet('web/a.jpg');
+    expect(a2).toBe(a1);
+
+    const otherEndpoint = await s.presignGet('web/a.jpg', undefined, 'http://10.0.0.5:9000');
+    expect(new URL(otherEndpoint).host).toBe('10.0.0.5:9000');
+    expect(otherEndpoint).not.toBe(a1);
+
+    // Explicit expiry is never served from the hour cache and advances with clock.
+    const exp1 = await s.presignGet('web/a.jpg', 120);
+    t += 5000;
+    const exp2 = await s.presignGet('web/a.jpg', 120);
+    expect(exp2).not.toBe(exp1);
+
+    // Next hour rotates the cached URL.
+    t = Date.parse('2026-11-30T21:00:01Z');
+    const nextHour = await s.presignGet('web/a.jpg');
+    expect(nextHour).not.toBe(a1);
+  });
 });
 
 describe('per-link public address', () => {

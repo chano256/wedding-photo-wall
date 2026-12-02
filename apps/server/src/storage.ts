@@ -98,6 +98,9 @@ export function createStorage(config: StorageConfig, options: { now?: () => numb
   };
 
   const bucket = config.S3_BUCKET;
+  const MAX_PRESIGN_GET_CACHE = 5000;
+  let cachedHour = -1;
+  const presignGetCache = new Map<string, string>();
 
   return {
     bucket,
@@ -153,15 +156,37 @@ export function createStorage(config: StorageConfig, options: { now?: () => numb
       });
     },
 
-    presignGet(key, expiresInSeconds, publicEndpoint) {
+    async presignGet(key, expiresInSeconds, publicEndpoint) {
       // Default links are signed as of the start of the current hour. Repeated requests within the
       // hour then return the identical URL, so a page that refreshes its list every few seconds
       // does not make the browser re-download every image. An explicit expiry is signed exactly.
-      const rounded = expiresInSeconds === undefined;
-      const signingDate = new Date(rounded ? Math.floor(now() / 3_600_000) * 3_600_000 : now());
-      return getSignedUrl(signerFor(publicEndpoint ?? defaultPublicEndpoint), new GetObjectCommand({ Bucket: bucket, Key: key }), {
-        expiresIn: expiresInSeconds ?? config.PRESIGN_GET_TTL_SECONDS,
-        signingDate,
+      const endpoint = publicEndpoint ?? defaultPublicEndpoint;
+      if (expiresInSeconds === undefined) {
+        const hour = Math.floor(now() / 3_600_000);
+        if (hour !== cachedHour) {
+          presignGetCache.clear();
+          cachedHour = hour;
+        }
+        const cacheKey = `${endpoint ?? ''}\0${key}`;
+        const cached = presignGetCache.get(cacheKey);
+        if (cached) return cached;
+
+        const url = await getSignedUrl(
+          signerFor(endpoint),
+          new GetObjectCommand({ Bucket: bucket, Key: key }),
+          {
+            expiresIn: config.PRESIGN_GET_TTL_SECONDS,
+            signingDate: new Date(hour * 3_600_000),
+          },
+        );
+        if (presignGetCache.size >= MAX_PRESIGN_GET_CACHE) presignGetCache.clear();
+        presignGetCache.set(cacheKey, url);
+        return url;
+      }
+
+      return getSignedUrl(signerFor(endpoint), new GetObjectCommand({ Bucket: bucket, Key: key }), {
+        expiresIn: expiresInSeconds,
+        signingDate: new Date(now()),
       });
     },
 

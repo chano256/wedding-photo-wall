@@ -284,4 +284,71 @@ describe('DisplayPlayer', () => {
     expect(t.shown).toEqual(['g1', 'g3', 'g2']);
     t.player.stop();
   });
+
+  it('prunes removed items from scheduler seen state so memory stays bounded', () => {
+    let state = initialSchedulerState();
+    const batch1 = Array.from({ length: 10 }, (_, i) => item(`a${i}`));
+    for (let i = 0; i < 10; i++) state = pickNext(batch1, state, 4)!.state;
+    expect(state.seen.size).toBe(10);
+
+    // Replace playlist with 3 new items: old 10 IDs are pruned from seen.
+    const batch2 = [item('b1'), item('b2'), item('b3')];
+    state = pickNext(batch2, state, 4)!.state;
+    expect(state.seen.size).toBe(1);
+    expect([...state.seen]).toEqual(['b1']);
+  });
+
+  it('survives a 5-minute network outage while looping and catches up on reconnect', async () => {
+    const t = setup({ items: [item('g1'), item('g2'), item('f1', true)], photoSeconds: 8, featuredEveryN: 2 });
+    t.player.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.shown).toEqual(['g1']);
+
+    // Drop the network for 5 minutes (60 consecutive 5s polls fail).
+    t.fail(true);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(t.online).toEqual([false]);
+    // Keeps advancing through cached playlist items during the entire 5-minute outage.
+    expect(t.shown.length).toBeGreaterThan(20);
+    expect(t.shown.every((id) => id !== null)).toBe(true);
+
+    // Network returns with g1 hidden and g9 newly approved.
+    t.fail(false);
+    t.set({ items: [item('g9'), item('g2'), item('f1', true)] });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(t.online).toEqual([false, true]);
+    // Once the current item finishes (or immediately if g1 was on screen), g9 is shown next.
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(t.shown.slice(-5)).toContain('g9');
+    t.player.stop();
+  });
+
+  it('runs 4 hours unattended with mixed photos, videos, pins, and hides without stalling', async () => {
+    const t = setup({
+      items: [item('g1'), item('v1', false, 'video'), item('g2'), item('f1', true)],
+      photoSeconds: 8,
+      featuredEveryN: 3,
+    });
+    t.player.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Simulate 4 hours in 10-minute increments, driving video completion and periodic playlist updates.
+    const fourHoursMs = 4 * 60 * 60 * 1000;
+    const stepMs = 8000;
+    for (let elapsed = 0; elapsed < fourHoursMs; elapsed += stepMs) {
+      if (t.shown.at(-1) === 'v1') t.player.itemEnded();
+      if (elapsed === 60 * 60_000) {
+        t.set({ items: [item('g3', false, 'photo', true), item('g1'), item('v1', false, 'video'), item('f1', true)] });
+      }
+      if (elapsed === 2 * 60 * 60_000) {
+        t.set({ items: [item('g1'), item('v1', false, 'video'), item('g2'), item('f1', true)] });
+      }
+      await vi.advanceTimersByTimeAsync(stepMs);
+    }
+
+    expect(t.shown.length).toBeGreaterThan(1500);
+    expect(t.online).toEqual([]); // stayed healthy throughout
+    expect(t.shown).toContain('g3');
+    t.player.stop();
+  });
 });
