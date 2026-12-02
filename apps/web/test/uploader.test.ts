@@ -1,6 +1,7 @@
 import type { FeaturedInit, UploadInit } from '@wedding/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, PutError, UploadError } from '../src/lib/errors';
+import type { StoredUploadRecord, UploadQueueStore } from '../src/lib/upload-store';
 import { Uploader, type PreparedFile, type UploaderDeps, type UploadItem } from '../src/lib/uploader';
 
 const file = (name = 'a.jpg') => ({ name, type: 'image/jpeg', size: 1000 }) as File;
@@ -406,5 +407,180 @@ describe('retry / remove / lifecycle', () => {
     });
     expect(onComplete).toHaveBeenCalledWith({ mediaId: 'F1', status: 'approved' });
     expect(uploader.items[0]?.resultStatus).toBe('approved');
+  });
+});
+
+function createMemoryStore(): UploadQueueStore & { records: Map<string, StoredUploadRecord> } {
+  const records = new Map<string, StoredUploadRecord>();
+  return {
+    records,
+    async load(tableCode: string) {
+      return [...records.values()]
+        .filter((r) => r.tableCode === tableCode)
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((r) => ({ ...r }));
+    },
+    async put(record: StoredUploadRecord) {
+      records.set(record.key, { ...record });
+      return true;
+    },
+    async remove(key: string) {
+      records.delete(key);
+    },
+  };
+}
+
+describe('offline persistence and auto-resume', () => {
+  it('saves prepared files while offline, pauses in waiting_online, and uploads on resumeWaiting', async () => {
+    const store = createMemoryStore();
+    let online = false;
+    const t = setup({
+      store,
+      isOnline: () => online,
+      concurrency: 1,
+    });
+
+    t.uploader.add([file('offline.jpg')]);
+    await t.settled();
+
+    expect(t.uploader.items[0]?.status).toBe('waiting_online');
+    expect(t.uploader.busy).toBe(false);
+    expect(t.uploader.waitingCount).toBe(1);
+    expect(store.records.size).toBe(1);
+    expect(t.deps.api.initUpload).not.toHaveBeenCalled();
+
+    online = true;
+    t.uploader.resumeWaiting();
+    await t.settled();
+
+    expect(t.uploader.items[0]?.status).toBe('done');
+    expect(t.uploader.waitingCount).toBe(0);
+    expect(store.records.size).toBe(0);
+    expect(t.deps.api.initUpload).toHaveBeenCalledTimes(1);
+    expect(t.deps.api.completeUpload).toHaveBeenCalledWith('M1');
+  });
+
+  it('persists mediaId after PUT so a restored session only calls completeUpload (no duplicate PUT)', async () => {
+    const store = createMemoryStore();
+    let online = true;
+    const first = setup({
+      store,
+      isOnline: () => online,
+      put: vi.fn(async () => {
+        online = false; // signal drops right after PUT finishes
+      }),
+    });
+
+    first.uploader.add([file('drop-after-put.jpg')]);
+    await first.settled();
+
+    expect(first.uploader.items[0]?.status).toBe('waiting_online');
+    expect(store.records.size).toBe(1);
+    expect([...store.records.values()][0]?.mediaId).toBe('M1');
+    expect(first.deps.api.completeUpload).not.toHaveBeenCalled();
+
+    // Simulate page reload in a fresh Uploader instance once signal returns.
+    online = true;
+    const second = setup({
+      store,
+      isOnline: () => online,
+      createPreview: () => 'blob:restored',
+    });
+    await second.uploader.restore();
+    await second.settled();
+
+    expect(second.deps.api.initUpload).not.toHaveBeenCalled();
+    expect(second.deps.put).not.toHaveBeenCalled();
+    expect(second.deps.api.completeUpload).toHaveBeenCalledWith('M1');
+    expect(second.uploader.items[0]?.status).toBe('done');
+    expect(second.uploader.items[0]?.previewUrl).toBe('blob:restored');
+    expect(store.records.size).toBe(0);
+  });
+
+  it('clears persisted mediaId when complete returns 404 (lost device cookie) so retry restarts cleanly', async () => {
+    const store = createMemoryStore();
+    let completeCalls = 0;
+    const t = setup({
+      store,
+      isOnline: () => true,
+      api: {
+        initUpload: vi.fn(async () => ({
+          mediaId: completeCalls === 0 ? 'M1' : 'M2',
+          upload: { url: 'https://storage/put', method: 'PUT' as const, headers: { 'Content-Type': 'image/jpeg' } },
+        })),
+        completeUpload: vi.fn(async (mediaId: string) => {
+          completeCalls++;
+          if (completeCalls === 1) throw apiError(404, 'not_found', 'Not found');
+          return { mediaId, status: 'pending' as const };
+        }),
+      },
+    });
+
+    t.uploader.add([file('lost-cookie.jpg')]);
+    await t.settled();
+
+    expect(t.uploader.items[0]?.status).toBe('failed');
+    expect([...store.records.values()][0]?.mediaId).toBeUndefined();
+
+    t.uploader.retry(t.uploader.items[0]!.id);
+    await t.settled();
+
+    expect(t.uploader.items[0]?.status).toBe('done');
+    expect(t.deps.api.initUpload).toHaveBeenCalledTimes(2);
+    expect(store.records.size).toBe(0);
+  });
+
+  it('removes persisted record when a waiting item is dismissed or permanently rejected', async () => {
+    const store = createMemoryStore();
+    const t = setup({
+      store,
+      isOnline: () => false,
+    });
+    t.uploader.add([file('dismiss-me.jpg')]);
+    await t.settled();
+    expect(store.records.size).toBe(1);
+
+    t.uploader.remove(t.uploader.items[0]!.id);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.records.size).toBe(0);
+
+    // Permanent 422 rejection while online also cleans up the persisted record.
+    const t2 = setup({
+      store,
+      isOnline: () => true,
+      api: {
+        initUpload: vi.fn(async () => ({
+          mediaId: 'M9',
+          upload: { url: 'https://storage/put/M9', method: 'PUT' as const, headers: { 'Content-Type': 'image/jpeg' } },
+        })),
+        completeUpload: vi.fn(async () => {
+          throw apiError(422, 'upload_rejected', 'Unsupported image');
+        }),
+      },
+    });
+    t2.uploader.add([file('bad.jpg')]);
+    await t2.settled();
+    expect(t2.uploader.items[0]?.status).toBe('failed');
+    expect(store.records.size).toBe(0);
+  });
+
+  it('still uploads in memory when the persistent store throws (e.g. Private Mode / quota full)', async () => {
+    const brokenStore: UploadQueueStore = {
+      load: vi.fn(async () => {
+        throw new Error('SecurityError');
+      }),
+      put: vi.fn(async () => {
+        throw new Error('QuotaExceededError');
+      }),
+      remove: vi.fn(async () => {
+        throw new Error('SecurityError');
+      }),
+    };
+    const t = setup({ store: brokenStore, isOnline: () => true });
+    await t.uploader.restore();
+    t.uploader.add([file('ok.jpg')]);
+    await t.settled();
+
+    expect(t.uploader.items[0]?.status).toBe('done');
   });
 });

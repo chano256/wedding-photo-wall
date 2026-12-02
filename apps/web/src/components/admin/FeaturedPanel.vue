@@ -24,6 +24,8 @@ function statusText(item: UploadItem): string {
       return 'Waiting…';
     case 'preparing':
       return 'Getting ready…';
+    case 'waiting_online':
+      return 'Waiting for signal…';
     case 'uploading':
       return `Uploading… ${percent(item)}%`;
     case 'finishing':

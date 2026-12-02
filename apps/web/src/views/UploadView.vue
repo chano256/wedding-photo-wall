@@ -5,6 +5,7 @@ import { useUploader } from '../composables/useUploader';
 import { api } from '../lib/api';
 import { ApiError } from '../lib/errors';
 import { weddingThemeVars } from '../lib/theme';
+import { isInAppBrowser, MAX_QUEUED_ITEMS, readCachedTableInfo, writeCachedTableInfo } from '../lib/upload-store';
 import type { UploadItem } from '../lib/uploader';
 
 const props = defineProps<{ code: string }>();
@@ -18,17 +19,30 @@ type Load =
 const load = ref<Load>({ state: 'loading' });
 const themeAccent = ref(DEFAULT_THEME_ACCENT);
 const themeStyle = computed(() => weddingThemeVars(themeAccent.value));
-const { items, busy, add, retry, remove } = useUploader(props.code);
+const { items, busy, online, waitingCount, canQueueMore, previouslySentCount, add, retry, remove } = useUploader(
+  props.code,
+);
 const picker = ref<HTMLInputElement | null>(null);
+const inAppBrowser = typeof navigator !== 'undefined' && isInAppBrowser(navigator.userAgent);
 
 async function refresh() {
   try {
     const info = await api.tableInfo(props.code);
     themeAccent.value = info.themeAccent;
+    writeCachedTableInfo(props.code, { label: info.label, themeAccent: info.themeAccent });
     load.value = { state: 'ready', label: info.label, paused: info.uploadsPaused };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) load.value = { state: 'unknown' };
-    else if (load.value.state === 'loading') load.value = { state: 'offline' };
+    if (error instanceof ApiError && error.status === 404) {
+      load.value = { state: 'unknown' };
+    } else if (load.value.state === 'loading') {
+      const cached = readCachedTableInfo(props.code);
+      if (cached) {
+        themeAccent.value = cached.themeAccent;
+        load.value = { state: 'ready', label: cached.label, paused: false };
+      } else {
+        load.value = { state: 'offline' };
+      }
+    }
   }
 }
 
@@ -37,19 +51,24 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const onVisible = () => {
   if (document.visibilityState === 'visible') void refresh();
 };
+const onOnline = () => {
+  void refresh();
+};
 onMounted(() => {
   void refresh();
   timer = setInterval(() => {
     if (load.value.state === 'ready' && load.value.paused) void refresh();
   }, 10_000);
   document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('online', onOnline);
 });
 onBeforeUnmount(() => {
   clearInterval(timer);
   document.removeEventListener('visibilitychange', onVisible);
+  window.removeEventListener('online', onOnline);
 });
 
-const canUpload = computed(() => load.value.state === 'ready' && !load.value.paused && !busy.value);
+const canUpload = computed(() => load.value.state === 'ready' && !load.value.paused && canQueueMore.value);
 
 function openPicker() {
   if (!canUpload.value) return;
@@ -60,7 +79,7 @@ function onPicked(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = ''; // lets the same file be chosen again
-  if (file && !busy.value) add([file]);
+  if (file && canQueueMore.value) add([file]);
 }
 
 const uploaded = computed(() => items.value.filter((i) => i.status === 'done').length);
@@ -68,9 +87,19 @@ const failed = computed(() => items.value.filter((i) => i.status === 'failed').l
 const summary = computed(() => {
   const total = items.value.length;
   if (total === 0) return '';
-  return `${uploaded.value} of ${total} uploaded${failed.value ? `, ${failed.value} could not be uploaded` : ''}`;
+  const parts = [`${uploaded.value} of ${total} uploaded`];
+  if (waitingCount.value > 0) parts.push(`${waitingCount.value} waiting for signal`);
+  if (failed.value > 0) parts.push(`${failed.value} could not be uploaded`);
+  return parts.join(', ');
 });
-const allDone = computed(() => !busy.value && uploaded.value > 0 && failed.value === 0);
+const allDone = computed(() => !busy.value && waitingCount.value === 0 && uploaded.value > 0 && failed.value === 0);
+
+const ctaLabel = computed(() => {
+  if (busy.value) return 'Uploading…';
+  if (!canQueueMore.value) return `Queue full (${MAX_QUEUED_ITEMS} saved) — waiting for signal…`;
+  if (!online.value) return 'Save photo for when signal returns';
+  return items.value.length > 0 ? 'Add another' : 'Add a photo or video';
+});
 
 const percent = (item: UploadItem) => Math.round(item.progress * 100);
 
@@ -80,6 +109,8 @@ function statusText(item: UploadItem): string {
       return 'Waiting…';
     case 'preparing':
       return 'Getting ready…';
+    case 'waiting_online':
+      return 'Saved — waiting for signal…';
     case 'uploading':
       return `Uploading… ${percent(item)}%`;
     case 'finishing':
@@ -161,6 +192,24 @@ function statusText(item: UploadItem): string {
           <p class="mt-1 text-sm text-amber-900/80">This page will let you know as soon as they reopen.</p>
         </div>
 
+        <div
+          v-if="!online || waitingCount > 0"
+          class="rounded-2xl border border-amber-300/70 bg-amber-50/90 p-4 text-amber-950 shadow-xs"
+          role="status"
+        >
+          <p class="text-sm font-semibold">
+            {{ !online ? 'No signal right now — offline mode active' : 'Waiting for signal to finish uploading' }}
+          </p>
+          <p class="mt-1 text-sm text-amber-900/85">
+            Your {{ waitingCount > 1 ? 'photos are' : 'photo is' }} saved on this phone and will upload automatically
+            when signal returns. Keep this tab open or check back in a moment.
+          </p>
+          <p v-if="inAppBrowser && waitingCount > 0" class="mt-2 text-xs text-amber-900/80">
+            Tip: Tap the menu (⋯) and choose “Open in Chrome / Safari” so saved photos stay safe if you close this
+            screen.
+          </p>
+        </div>
+
         <!-- Keep this CTA as the first <button> in the DOM when ready (relied on by E2E checks). -->
         <button
           type="button"
@@ -183,7 +232,7 @@ function statusText(item: UploadItem): string {
             />
             <circle cx="12" cy="13" r="3.5" />
           </svg>
-          <span>{{ busy ? 'Uploading…' : items.length > 0 ? 'Add another' : 'Add a photo or video' }}</span>
+          <span>{{ ctaLabel }}</span>
         </button>
         <input ref="picker" type="file" class="hidden" accept="image/*,video/*" @change="onPicked" />
 
@@ -204,6 +253,26 @@ function statusText(item: UploadItem): string {
           </svg>
           <p class="text-sm font-medium leading-relaxed">
             Thank you! Your moments will appear on the big screen after a quick check.
+          </p>
+        </div>
+
+        <div
+          v-else-if="previouslySentCount > 0 && items.length === 0"
+          class="flex items-center gap-2.5 rounded-2xl border border-sage/25 bg-sage/10 px-4 py-3 text-sage shadow-xs"
+          role="status"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="h-4 w-4 shrink-0"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            aria-hidden="true"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
+          </svg>
+          <p class="text-sm font-medium">
+            {{ previouslySentCount === 1 ? '1 moment' : `${previouslySentCount} moments` }} already sent from this phone.
           </p>
         </div>
 
@@ -233,7 +302,9 @@ function statusText(item: UploadItem): string {
                       ? 'bg-sage'
                       : item.status === 'failed'
                         ? 'bg-red-600'
-                        : 'bg-accent animate-pulse'
+                        : item.status === 'waiting_online'
+                          ? 'bg-amber-500'
+                          : 'bg-accent animate-pulse'
                   "
                   aria-hidden="true"
                 />
@@ -259,15 +330,15 @@ function statusText(item: UploadItem): string {
 
             <div class="flex shrink-0 flex-col gap-1">
               <button
-                v-if="item.status === 'failed' && item.error?.retryable"
+                v-if="(item.status === 'failed' && item.error?.retryable) || item.status === 'waiting_online'"
                 type="button"
                 class="min-h-10 rounded-xl border border-line bg-surface-soft px-3 text-xs font-semibold text-ink transition hover:bg-line/50"
                 @click="retry(item.id)"
               >
-                Try again
+                {{ item.status === 'waiting_online' ? 'Try now' : 'Try again' }}
               </button>
               <button
-                v-if="item.status === 'failed' || item.status === 'done'"
+                v-if="item.status === 'failed' || item.status === 'done' || item.status === 'waiting_online'"
                 type="button"
                 class="min-h-10 rounded-xl px-3 text-xs font-medium text-muted transition hover:bg-surface-soft hover:text-ink"
                 @click="remove(item.id)"
@@ -280,7 +351,7 @@ function statusText(item: UploadItem): string {
       </template>
 
       <footer class="mt-auto pt-4 text-center text-xs text-muted/80">
-        Private wedding gallery · No app or account needed
+        Private wedding gallery · Shared on screen &amp; kept privately for the couple.
       </footer>
     </main>
   </div>

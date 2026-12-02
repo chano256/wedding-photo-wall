@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyFile,
+  DEFAULT_PHOTO_QUALITY,
   fitWithin,
   formatBytes,
   maxVideoSecondsClient,
   mediaPreviewUrl,
+  selectPhotoEncodeOptions,
+  SLOW_NETWORK_PHOTO_MAX_EDGE,
+  SLOW_NETWORK_PHOTO_QUALITY,
   videoContentType,
 } from '../src/lib/media';
 
@@ -72,5 +76,20 @@ describe('misc', () => {
       'https://s/thumb.jpg',
     );
     expect(mediaPreviewUrl({ kind: 'video', url: 'https://s/raw.mp4', thumbUrl: null })).toBeNull();
+  });
+});
+
+describe('selectPhotoEncodeOptions', () => {
+  it('uses default 1600px @ 0.80 on 4g, 3g, or unknown connections', () => {
+    expect(selectPhotoEncodeOptions(undefined)).toEqual({ maxEdge: 1600, quality: DEFAULT_PHOTO_QUALITY });
+    expect(selectPhotoEncodeOptions({ effectiveType: '4g' })).toEqual({ maxEdge: 1600, quality: DEFAULT_PHOTO_QUALITY });
+    expect(selectPhotoEncodeOptions({ effectiveType: '3g' })).toEqual({ maxEdge: 1600, quality: DEFAULT_PHOTO_QUALITY });
+  });
+
+  it('steps down on 2g, slow-2g, or data-saver connections', () => {
+    const slow = { maxEdge: SLOW_NETWORK_PHOTO_MAX_EDGE, quality: SLOW_NETWORK_PHOTO_QUALITY };
+    expect(selectPhotoEncodeOptions({ effectiveType: '2g' })).toEqual(slow);
+    expect(selectPhotoEncodeOptions({ effectiveType: 'slow-2g' })).toEqual(slow);
+    expect(selectPhotoEncodeOptions({ effectiveType: '4g', saveData: true })).toEqual(slow);
   });
 });

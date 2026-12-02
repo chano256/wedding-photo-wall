@@ -6,8 +6,9 @@ import type {
   UploadInitResponse,
 } from '@wedding/shared';
 import { ApiError, PutError, UploadError } from './errors';
+import type { UploadQueueStore } from './upload-store';
 
-export type ItemStatus = 'queued' | 'preparing' | 'uploading' | 'finishing' | 'done' | 'failed';
+export type ItemStatus = 'queued' | 'preparing' | 'waiting_online' | 'uploading' | 'finishing' | 'done' | 'failed';
 
 export interface ItemFailure {
   code: string;
@@ -62,7 +63,13 @@ export interface UploaderDeps<TInit = UploadInit> {
   /** Attempts for transient failures (network, 5xx). Default 5. */
   maxAttempts?: number;
   releasePreview?: (url: string) => void;
+  createPreview?: (blob: Blob) => string;
   onComplete?: (result: UploadCompleteResponse) => void;
+  /** Optional persistent offline queue (e.g. IndexedDB). */
+  store?: UploadQueueStore;
+  /** Returns false when the browser is known to be offline. */
+  isOnline?: () => boolean;
+  now?: () => number;
 }
 
 const NETWORK_MESSAGE = 'The upload did not go through. Please check your connection and try again.';
@@ -77,11 +84,14 @@ const isTransient = (error: ApiError) => error.status === 0 || error.status >= 5
 
 interface Entry {
   item: UploadItem;
-  file: File;
+  file?: File;
   caption?: string;
   prepared?: PreparedFile;
   /** Set once the file is safely in storage; a retry then only needs to call "complete". */
   mediaId?: string;
+  /** Key in `UploadQueueStore` when persisted for offline recovery. */
+  storageKey?: string;
+  createdAt: number;
 }
 
 /**
@@ -96,20 +106,29 @@ export class Uploader<TInit = UploadInit> {
   private readonly concurrency: number;
   private readonly maxAttempts: number;
   private readonly random: () => number;
+  private readonly now: () => number;
 
   constructor(private readonly deps: UploaderDeps<TInit>) {
     this.concurrency = deps.concurrency ?? 2;
     this.maxAttempts = deps.maxAttempts ?? 5;
     this.random = deps.random ?? Math.random;
+    this.now = deps.now ?? Date.now;
   }
 
   get items(): UploadItem[] {
     return this.entries.map((e) => ({ ...e.item }));
   }
 
-  /** True while anything is still queued or in flight. */
+  /** True while anything is actively queued or in flight (excludes items paused waiting for signal). */
   get busy(): boolean {
-    return this.entries.some((e) => e.item.status !== 'done' && e.item.status !== 'failed');
+    return this.entries.some(
+      (e) => e.item.status !== 'done' && e.item.status !== 'failed' && e.item.status !== 'waiting_online',
+    );
+  }
+
+  /** Number of items currently paused waiting for network signal. */
+  get waitingCount(): number {
+    return this.entries.filter((e) => e.item.status === 'waiting_online').length;
   }
 
   subscribe(listener: (items: UploadItem[]) => void): () => void {
@@ -118,12 +137,59 @@ export class Uploader<TInit = UploadInit> {
     return () => this.listeners.delete(listener);
   }
 
+  /** Load any previously saved items from the persistent store and resume if online. */
+  async restore(): Promise<void> {
+    if (!this.deps.store || !this.deps.tableCode) return;
+    let records;
+    try {
+      records = await this.deps.store.load(this.deps.tableCode);
+    } catch {
+      return;
+    }
+    if (records.length === 0) return;
+
+    const offline = this.isOffline();
+    let added = false;
+    for (const rec of records) {
+      if (this.entries.some((e) => e.storageKey === rec.key)) continue;
+      const previewUrl = rec.kind === 'photo' ? this.deps.createPreview?.(rec.blob) : undefined;
+      const prepared: PreparedFile = {
+        blob: rec.blob,
+        kind: rec.kind,
+        contentType: rec.contentType,
+        previewUrl,
+      };
+      this.entries.push({
+        prepared,
+        mediaId: rec.mediaId,
+        storageKey: rec.key,
+        createdAt: rec.createdAt,
+        item: {
+          id: this.nextId++,
+          name: rec.name,
+          kind: rec.kind,
+          status: offline ? 'waiting_online' : 'queued',
+          progress: rec.mediaId ? 1 : 0,
+          previewUrl,
+        },
+      });
+      added = true;
+    }
+
+    if (added) {
+      this.emit();
+      if (!offline) this.pump();
+    }
+  }
+
   add(files: File[], options?: { caption?: string }): void {
     const caption = options?.caption?.trim() || undefined;
+    const createdAt = this.now();
     for (const file of files) {
       this.entries.push({
         file,
         caption,
+        createdAt,
         item: { id: this.nextId++, name: file.name, kind: null, status: 'queued', progress: 0 },
       });
     }
@@ -133,17 +199,35 @@ export class Uploader<TInit = UploadInit> {
 
   retry(id: number): void {
     const entry = this.entries.find((e) => e.item.id === id);
-    if (!entry || entry.item.status !== 'failed') return;
-    this.patch(entry.item, { status: 'queued', progress: 0, error: undefined });
+    if (!entry || (entry.item.status !== 'failed' && entry.item.status !== 'waiting_online')) return;
+    this.patch(entry.item, { status: 'queued', progress: entry.mediaId ? 1 : 0, error: undefined });
     this.pump();
   }
 
-  /** Dismiss a finished or failed item from the list. */
+  /** Resume all items paused waiting for signal (e.g. on browser `online` or tab visibility). */
+  resumeWaiting(): void {
+    if (this.isOffline()) return;
+    let changed = false;
+    for (const entry of this.entries) {
+      if (entry.item.status === 'waiting_online') {
+        entry.item.status = 'queued';
+        entry.item.error = undefined;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.emit();
+      this.pump();
+    }
+  }
+
+  /** Dismiss a finished, failed, queued, or waiting item from the list. */
   remove(id: number): void {
     const index = this.entries.findIndex((e) => e.item.id === id);
     const entry = this.entries[index];
-    if (!entry || !['done', 'failed', 'queued'].includes(entry.item.status)) return;
+    if (!entry || !['done', 'failed', 'queued', 'waiting_online'].includes(entry.item.status)) return;
     this.release(entry.item);
+    void this.unpersist(entry);
     this.entries.splice(index, 1);
     this.emit();
   }
@@ -154,6 +238,44 @@ export class Uploader<TInit = UploadInit> {
   }
 
   /* ------------------------------------------------------------------ */
+
+  private isOffline(): boolean {
+    return this.deps.isOnline ? !this.deps.isOnline() : false;
+  }
+
+  private get offlineAware(): boolean {
+    return Boolean(this.deps.store || this.deps.isOnline);
+  }
+
+  private async persist(entry: Entry): Promise<boolean> {
+    if (!this.deps.store || !this.deps.tableCode || !entry.prepared) return false;
+    entry.storageKey ??= `${entry.createdAt}-${Math.floor(this.random() * 1e9).toString(36)}-${entry.item.id}`;
+    try {
+      return await this.deps.store.put({
+        key: entry.storageKey,
+        tableCode: this.deps.tableCode,
+        name: entry.item.name,
+        kind: entry.prepared.kind,
+        contentType: entry.prepared.contentType,
+        blob: entry.prepared.blob,
+        mediaId: entry.mediaId,
+        createdAt: entry.createdAt,
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  private async unpersist(entry: Entry): Promise<void> {
+    if (!this.deps.store || !entry.storageKey) return;
+    const key = entry.storageKey;
+    entry.storageKey = undefined;
+    try {
+      await this.deps.store.remove(key);
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
 
   private pump(): void {
     while (this.running < this.concurrency) {
@@ -170,22 +292,45 @@ export class Uploader<TInit = UploadInit> {
   private async run(entry: Entry): Promise<void> {
     const { item, file } = entry;
     // Leave "queued" synchronously so pump() never starts the same file twice.
-    this.patch(item, { status: entry.mediaId ? 'finishing' : 'preparing', progress: 0, error: undefined });
+    this.patch(item, { status: entry.mediaId ? 'finishing' : 'preparing', progress: entry.mediaId ? 1 : 0, error: undefined });
     try {
-      if (!entry.mediaId) {
-        entry.prepared ??= await this.deps.prepare(file);
+      if (!entry.prepared) {
+        if (!file) throw new UploadError('lost', GENERIC_MESSAGE, false);
+        entry.prepared = await this.deps.prepare(file);
         this.patch(item, { kind: entry.prepared.kind, previewUrl: entry.prepared.previewUrl });
+        await this.persist(entry);
+      }
+      if (this.isOffline()) {
+        this.patch(item, { status: 'waiting_online', progress: entry.mediaId ? 1 : 0, error: undefined });
+        return;
+      }
+      if (!entry.mediaId) {
         entry.mediaId = await this.send(item, entry.prepared, entry.caption);
+        await this.persist(entry);
+      }
+      if (this.isOffline()) {
+        this.patch(item, { status: 'waiting_online', progress: 1, error: undefined });
+        return;
       }
       this.patch(item, { status: 'finishing', progress: 1 });
       const result = await this.complete(entry.mediaId);
       entry.prepared = undefined; // free the resized photo
+      await this.unpersist(entry);
       this.patch(item, { status: 'done', resultStatus: result.status });
       this.deps.onComplete?.(result);
     } catch (error) {
       // The server forgot this upload (e.g. the device cookie was cleared): start over on retry.
-      if (error instanceof UploadError && error.code === 'lost') entry.mediaId = undefined;
-      this.patch(item, { status: 'failed', error: toFailure(error) });
+      if (error instanceof UploadError && error.code === 'lost') {
+        entry.mediaId = undefined;
+        await this.persist(entry);
+      }
+      if (this.offlineAware && ((error instanceof UploadError && error.code === 'network') || this.isOffline())) {
+        this.patch(item, { status: 'waiting_online', progress: entry.mediaId ? 1 : 0, error: undefined });
+        return;
+      }
+      const failure = toFailure(error);
+      if (!failure.retryable) await this.unpersist(entry);
+      this.patch(item, { status: 'failed', error: failure });
     }
   }
 
@@ -236,7 +381,7 @@ export class Uploader<TInit = UploadInit> {
           continue;
         }
         if (isTransient(error)) {
-          if (++attempt >= this.maxAttempts) throw new UploadError('network', NETWORK_MESSAGE, true);
+          if (this.isOffline() || ++attempt >= this.maxAttempts) throw new UploadError('network', NETWORK_MESSAGE, true);
           await this.deps.sleep(this.backoff(attempt));
           continue;
         }
@@ -256,7 +401,7 @@ export class Uploader<TInit = UploadInit> {
         return;
       } catch (error) {
         if (error instanceof PutError && (error.status === 0 || error.status >= 500)) {
-          if (++attempt >= this.maxAttempts) throw new UploadError('network', NETWORK_MESSAGE, true);
+          if (this.isOffline() || ++attempt >= this.maxAttempts) throw new UploadError('network', NETWORK_MESSAGE, true);
           this.patch(item, { progress: 0 });
           await this.deps.sleep(this.backoff(attempt));
           continue;
@@ -275,7 +420,9 @@ export class Uploader<TInit = UploadInit> {
         if (!(error instanceof ApiError)) throw error;
         const notThereYet = error.status === 409 && error.code === 'upload_incomplete';
         if (notThereYet || isTransient(error)) {
-          if (++attempt >= this.maxAttempts) throw new UploadError('network', NETWORK_MESSAGE, true);
+          if ((!notThereYet && this.isOffline()) || ++attempt >= this.maxAttempts) {
+            throw new UploadError('network', NETWORK_MESSAGE, true);
+          }
           await this.deps.sleep(notThereYet ? INCOMPLETE_RETRY_DELAY_MS : this.backoff(attempt));
           continue;
         }

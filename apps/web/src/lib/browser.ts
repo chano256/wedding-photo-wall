@@ -2,12 +2,24 @@
 // so the decision logic lives in media.ts / uploader.ts where it is unit-tested.
 import { LIMITS } from '@wedding/shared';
 import { PutError, UploadError } from './errors';
-import { classifyFile, fitWithin, formatBytes, maxVideoSecondsClient, videoContentType } from './media';
+import {
+  classifyFile,
+  fitWithin,
+  formatBytes,
+  maxVideoSecondsClient,
+  selectPhotoEncodeOptions,
+  videoContentType,
+  type NetworkConnectionLike,
+} from './media';
 import type { PreparedFile } from './uploader';
 
-const JPEG_QUALITY = 0.85;
 const VIDEO_PROBE_TIMEOUT_MS = 8000;
 const PUT_TIMEOUT_MS = 5 * 60_000;
+
+function readNavigatorConnection(): NetworkConnectionLike | undefined {
+  const nav = globalThis.navigator as (Navigator & { connection?: NetworkConnectionLike }) | undefined;
+  return nav?.connection;
+}
 
 export async function prepareFile(file: File): Promise<PreparedFile> {
   const kind = classifyFile(file);
@@ -20,9 +32,10 @@ export async function prepareFile(file: File): Promise<PreparedFile> {
 /* ---------------------------------- photos --------------------------------- */
 
 async function preparePhoto(file: File): Promise<PreparedFile> {
+  const { maxEdge, quality } = selectPhotoEncodeOptions(readNavigatorConnection());
   let blob: Blob;
   try {
-    blob = await resizeToJpeg(file, LIMITS.photoMaxEdgePx, JPEG_QUALITY);
+    blob = await resizeToJpeg(file, maxEdge, quality);
   } catch {
     throw new UploadError('unreadable_photo', "We couldn't read that photo. Please try a different one.");
   }

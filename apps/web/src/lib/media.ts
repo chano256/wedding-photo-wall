@@ -63,3 +63,30 @@ export function formatBytes(bytes: number): string {
 export function mediaPreviewUrl(item: { kind: MediaKind; url: string; thumbUrl: string | null }): string | null {
   return item.thumbUrl ?? (item.kind === 'photo' ? item.url : null);
 }
+
+export interface NetworkConnectionLike {
+  effectiveType?: string;
+  saveData?: boolean;
+}
+
+export interface PhotoEncodeOptions {
+  maxEdge: number;
+  quality: number;
+}
+
+export const DEFAULT_PHOTO_QUALITY = 0.8;
+export const SLOW_NETWORK_PHOTO_MAX_EDGE = 1280;
+export const SLOW_NETWORK_PHOTO_QUALITY = 0.72;
+
+/**
+ * Picks JPEG resize/quality targets for single-pass photo uploads.
+ * Defaults to 1600px @ 0.80 (~180-280 KB) and steps down to 1280px @ 0.72 (~100-160 KB)
+ * when the browser reports 2G / slow-2G or Data Saver.
+ */
+export function selectPhotoEncodeOptions(connection?: NetworkConnectionLike | null): PhotoEncodeOptions {
+  const effectiveType = connection?.effectiveType?.toLowerCase();
+  if (connection?.saveData === true || effectiveType === '2g' || effectiveType === 'slow-2g') {
+    return { maxEdge: SLOW_NETWORK_PHOTO_MAX_EDGE, quality: SLOW_NETWORK_PHOTO_QUALITY };
+  }
+  return { maxEdge: LIMITS.photoMaxEdgePx, quality: DEFAULT_PHOTO_QUALITY };
+}
