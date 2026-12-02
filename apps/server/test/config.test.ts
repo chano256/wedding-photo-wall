@@ -95,6 +95,7 @@ describe('loadConfig', () => {
     expect(c.S3_AUTO_CREATE_BUCKET).toBe(true);
     expect(c.UPLOAD_MAX_PER_DEVICE).toBe(4);
     expect(c.UPLOAD_WINDOW_MINUTES).toBe(10);
+    expect(c.FEATURED_PASSCODE).toBe('allanandvaline-vip');
     expect(c.BACKUP_INTERVAL_MINUTES).toBe(5);
     expect(parsed.ADMIN_PASSCODE?.length ?? 0).toBeGreaterThanOrEqual(12);
   });

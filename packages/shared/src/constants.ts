@@ -30,6 +30,7 @@ export const LIMITS = {
   /** Client resizes photos so the longest edge is at most this many pixels. */
   photoMaxEdgePx: 1600,
   maxCaptionLength: 200,
+  maxTableLabelLength: 40,
   featuredEveryNMin: 1,
   featuredEveryNMax: 20,
   photoSecondsMin: 3,

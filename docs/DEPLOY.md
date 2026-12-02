@@ -32,7 +32,7 @@ Everything needed to deploy with Cloudflare R2 + DigitalOcean + Caddy (`docker-c
    - `S3_PUBLIC_ENDPOINT=https://media.yourwedding.com` (remove `S3_PUBLIC_PORT`)
    - `S3_REGION=auto`, `S3_BUCKET=...`, `S3_ACCESS_KEY=...`, `S3_SECRET_KEY=...`
    - `S3_AUTO_CREATE_BUCKET=false`, `S3_CORS_ORIGINS=https://photos.yourwedding.com`
-   - `ADMIN_PASSCODE=...`, `ADMIN_SESSION_SECRET=...` (`openssl rand -hex 32`)
+   - `ADMIN_PASSCODE=...`, `FEATURED_PASSCODE=...`, `ADMIN_SESSION_SECRET=...` (`openssl rand -hex 32`)
    - `TRUST_PROXY=true`, `BACKUP_UPLOAD_TO_S3=true`, optional `SENTRY_DSN`
 3. Build and start (`docker-compose.yml` defaults to production with Caddy HTTPS):
    ```bash

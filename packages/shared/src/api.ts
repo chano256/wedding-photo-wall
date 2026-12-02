@@ -36,6 +36,17 @@ export interface UploadCompleteResponse {
 export interface AdminSession {
   enabled: boolean;
   authenticated: boolean;
+  featuredPasscodeRequired?: boolean;
+}
+
+export interface AdminTable {
+  id: number;
+  code: string;
+  label: string;
+}
+
+export interface AdminTableList {
+  tables: AdminTable[];
 }
 
 /** Tabs the moderation screen can list. */

@@ -6,6 +6,7 @@ import {
   type AdminDisplayScreen,
   type AdminListStatus,
   type AdminMediaItem,
+  type AdminTable,
   type AppSettings,
   type MediaStatus,
   type ModerationAction,
@@ -20,6 +21,7 @@ import type { UploadItem } from '../lib/uploader';
 
 type Phase = 'checking' | 'disabled' | 'login' | 'ready';
 const phase = ref<Phase>('checking');
+const featuredPasscodeRequired = ref(false);
 
 /* ------------------------------- login ------------------------------- */
 const passcode = ref('');
@@ -129,8 +131,13 @@ function stopPolling() {
 async function enter() {
   phase.value = 'ready';
   try {
-    settings.value = await adminApi.getSettings();
-    syncLoopDraft(settings.value);
+    const [loadedSettings, loadedTables] = await Promise.all([
+      adminApi.getSettings(),
+      adminApi.listTables(),
+    ]);
+    settings.value = loadedSettings;
+    syncLoopDraft(loadedSettings);
+    syncTables(loadedTables.tables);
   } catch (e) {
     handleFailure(e);
   }
@@ -273,17 +280,57 @@ async function saveLoopSettings() {
   }
 }
 
+/* ------------------------------- tables ------------------------------- */
+const tables = ref<AdminTable[]>([]);
+const tableDrafts = ref<Record<number, string>>({});
+const tableBusy = ref<Record<number, boolean>>({});
+const tableFeedback = ref<Record<number, { ok: boolean; text: string }>>({});
+
+function syncTables(next: AdminTable[]) {
+  tables.value = next;
+  tableDrafts.value = Object.fromEntries(next.map((t) => [t.id, t.label]));
+}
+
+async function saveTableLabel(table: AdminTable) {
+  const nextLabel = (tableDrafts.value[table.id] ?? '').trim();
+  if (!nextLabel || nextLabel === table.label || tableBusy.value[table.id]) return;
+  tableBusy.value = { ...tableBusy.value, [table.id]: true };
+  tableFeedback.value = { ...tableFeedback.value, [table.id]: { ok: true, text: '' } };
+  try {
+    const updated = await adminApi.renameTable(table.id, nextLabel);
+    tables.value = tables.value.map((t) => (t.id === updated.id ? updated : t));
+    tableDrafts.value = { ...tableDrafts.value, [updated.id]: updated.label };
+    tableFeedback.value = { ...tableFeedback.value, [updated.id]: { ok: true, text: 'Saved' } };
+    void refresh();
+  } catch (e) {
+    handleFailure(e);
+    tableFeedback.value = {
+      ...tableFeedback.value,
+      [table.id]: {
+        ok: false,
+        text: e instanceof ApiError ? e.message : 'Could not rename table.',
+      },
+    };
+  } finally {
+    tableBusy.value = { ...tableBusy.value, [table.id]: false };
+  }
+}
+
 /* --------------------------- featured media --------------------------- */
 const featuredCaption = ref('');
+const featuredPasscode = ref('');
 const featuredPicker = ref<HTMLInputElement | null>(null);
 const {
   items: featuredItems,
   add: addFeatured,
   retry: retryFeatured,
   remove: removeFeatured,
-} = useFeaturedUploader(() => {
-  void refresh();
-});
+} = useFeaturedUploader(
+  () => {
+    void refresh();
+  },
+  () => featuredPasscode.value,
+);
 
 function openFeaturedPicker() {
   featuredPicker.value?.click();
@@ -321,6 +368,7 @@ function featuredStatusText(item: UploadItem): string {
 onMounted(async () => {
   try {
     const session = await adminApi.session();
+    featuredPasscodeRequired.value = Boolean(session.featuredPasscodeRequired);
     if (!session.enabled) phase.value = 'disabled';
     else if (session.authenticated) await enter();
     else phase.value = 'login';
@@ -466,8 +514,21 @@ const emptyText = computed(
 
       <section class="mt-4 rounded-xl border border-line bg-white p-4" aria-label="Featured media">
         <h2 class="text-sm font-semibold text-muted">Our photos &amp; videos (featured)</h2>
-        <p class="mt-1 text-sm text-muted">Appears on the big screen right away, mixed in with guest uploads.</p>
+        <p class="mt-1 text-sm text-muted">
+          Appears on the big screen right away, mixed in with guest uploads. You can select multiple files at once.
+        </p>
         <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div v-if="featuredPasscodeRequired" class="flex flex-col gap-1 sm:w-56">
+            <label for="featured-passcode" class="text-sm font-medium">Featured passcode</label>
+            <input
+              id="featured-passcode"
+              v-model="featuredPasscode"
+              type="password"
+              autocomplete="off"
+              placeholder="Passcode to upload"
+              class="min-h-11 rounded-lg border border-line bg-white px-3 text-base"
+            />
+          </div>
           <div class="flex flex-1 flex-col gap-1">
             <label for="featured-caption" class="text-sm font-medium">Caption (optional)</label>
             <input
@@ -482,7 +543,8 @@ const emptyText = computed(
           </div>
           <button
             type="button"
-            class="min-h-11 shrink-0 rounded-lg bg-accent px-4 font-semibold text-white"
+            class="min-h-11 shrink-0 rounded-lg bg-accent px-4 font-semibold text-white disabled:opacity-50"
+            :disabled="featuredPasscodeRequired && !featuredPasscode.trim()"
             @click="openFeaturedPicker"
           >
             Add featured media
@@ -543,6 +605,49 @@ const emptyText = computed(
           </div>
         </div>
       </section>
+
+      <details v-if="tables.length > 0" class="mt-4 rounded-xl border border-line bg-white p-4">
+        <summary class="cursor-pointer text-sm font-semibold text-muted">
+          Tables &amp; QR links ({{ tables.length }}) — rename labels (max {{ LIMITS.maxTableLabelLength }} chars)
+        </summary>
+        <p class="mt-2 text-xs text-muted">
+          Printed QR codes stay the same when you rename a table (for example, changing "Table 1" to "Family").
+        </p>
+        <ul class="mt-3 flex flex-col gap-2">
+          <li
+            v-for="t in tables"
+            :key="t.id"
+            class="flex flex-col gap-2 rounded-lg border border-line p-2 sm:flex-row sm:items-center"
+          >
+            <div class="min-w-0 sm:w-44">
+              <code class="text-xs font-semibold text-muted">/t/{{ t.code }}</code>
+            </div>
+            <form class="flex flex-1 items-center gap-2" @submit.prevent="saveTableLabel(t)">
+              <input
+                v-model="tableDrafts[t.id]"
+                type="text"
+                :maxlength="LIMITS.maxTableLabelLength"
+                :aria-label="`Name for ${t.code}`"
+                class="min-h-10 flex-1 rounded-lg border border-line bg-white px-3 text-sm"
+              />
+              <button
+                type="submit"
+                class="min-h-10 rounded-lg border border-line px-3 text-sm font-medium disabled:opacity-40"
+                :disabled="tableBusy[t.id] || !(tableDrafts[t.id] ?? '').trim() || (tableDrafts[t.id] ?? '').trim() === t.label"
+              >
+                Save
+              </button>
+            </form>
+            <span
+              v-if="tableFeedback[t.id]?.text"
+              class="text-xs"
+              :class="tableFeedback[t.id]?.ok ? 'text-accent' : 'text-red-700'"
+            >
+              {{ tableFeedback[t.id]?.text }}
+            </span>
+          </li>
+        </ul>
+      </details>
 
       <section v-if="screens.length > 0" class="mt-4 rounded-xl border border-line bg-white p-3" aria-label="Venue screens">
         <h2 class="text-sm font-semibold text-muted">On the big screen now</h2>

@@ -18,13 +18,13 @@ const ENABLED: AdminConfig = {
   sessionTtlMs: 12 * HOUR,
 };
 
-function setup(admin: AdminConfig = ENABLED) {
+function setup(admin: AdminConfig = ENABLED, opts: { featuredPasscode?: string } = {}) {
   const db = freshDb();
   const storage = new MemoryStorage();
   const clock = { now: T0 };
   const tables = seedTables(db, { count: 2 }).created;
   const app = createApp({
-    config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test' },
+    config: { WEB_DIST_DIR: undefined, APP_VERSION: 'test', FEATURED_PASSCODE: opts.featuredPasscode },
     db,
     storage,
     logger: createLogger('silent'),
@@ -602,5 +602,96 @@ describe('pinning (show next)', () => {
     expect((await t.send('POST', `/api/admin/media/${hidden}/pin`, { body: {}, cookie })).status).toBe(409);
     expect((await t.send('POST', '/api/admin/media/not-an-id/pin', { body: {}, cookie })).status).toBe(404);
     expect((await t.send('POST', `/api/admin/media/${'0'.repeat(26)}/pin`, { body: {}, cookie })).status).toBe(404);
+  });
+});
+
+describe('featured passcode gate', () => {
+  it('blocks featured uploads without matching X-Featured-Passcode and allows batch uploads with it', async () => {
+    const t = setup(ENABLED, { featuredPasscode: 'vip-upload-secret' });
+    const cookie = await t.login();
+
+    expect(await (await t.send('GET', '/api/admin/session', { cookie })).json()).toEqual({
+      enabled: true,
+      authenticated: true,
+      featuredPasscodeRequired: true,
+    });
+
+    const body = { kind: 'photo', contentType: 'image/jpeg', sizeBytes: 100 };
+    const missing = await t.send('POST', '/api/admin/featured/init', { body, cookie });
+    expect(missing.status).toBe(403);
+    expect(await missing.json()).toMatchObject({ error: 'featured_passcode_required' });
+
+    const wrong = await t.send('POST', '/api/admin/featured/init', {
+      body,
+      cookie,
+      headers: { 'x-featured-passcode': 'wrong-passcode' },
+    });
+    expect(wrong.status).toBe(403);
+    expect((t.db.prepare('SELECT COUNT(*) AS n FROM media').get() as { n: number }).n).toBe(0);
+
+    const okInit = await t.send('POST', '/api/admin/featured/init', {
+      body,
+      cookie,
+      headers: { 'x-featured-passcode': 'vip-upload-secret' },
+    });
+    expect(okInit.status).toBe(201);
+    const { mediaId } = (await okInit.json()) as { mediaId: string };
+
+    await t.storage.putObject(`raw/${mediaId}.jpg`, SAMPLE_BYTES.jpeg, 'image/jpeg');
+    expect(
+      (await t.send('POST', `/api/admin/featured/${mediaId}/complete`, { body: {}, cookie })).status,
+    ).toBe(403);
+
+    const okComplete = await t.send('POST', `/api/admin/featured/${mediaId}/complete`, {
+      body: {},
+      cookie,
+      headers: { 'x-featured-passcode': 'vip-upload-secret' },
+    });
+    expect(okComplete.status).toBe(200);
+    expect(await okComplete.json()).toEqual({ mediaId, status: 'approved' });
+  });
+});
+
+describe('table listing and renaming', () => {
+  it('lists all tables, renames labels up to 40 chars without changing QR codes, and rejects duplicates/invalid input', async () => {
+    const t = setup();
+    expect((await t.send('GET', '/api/admin/tables')).status).toBe(401);
+
+    const cookie = await t.login();
+    const listed = await t.send('GET', '/api/admin/tables', { cookie });
+    expect(listed.status).toBe(200);
+    const listBody = (await listed.json()) as { tables: Array<{ id: number; code: string; label: string }> };
+    expect(listBody.tables).toHaveLength(2);
+
+    const first = listBody.tables[0]!;
+    const second = listBody.tables[1]!;
+
+    const renamed = await t.send('PATCH', `/api/admin/tables/${first.id}`, {
+      body: { label: "Bride's Family" },
+      cookie,
+    });
+    expect(renamed.status).toBe(200);
+    expect(await renamed.json()).toEqual({ id: first.id, code: first.code, label: "Bride's Family" });
+
+    // Printed QR route still resolves under the original code with the updated label.
+    const guestInfo = await t.app.request(`/api/tables/${first.code}`);
+    expect(guestInfo.status).toBe(200);
+    expect(await guestInfo.json()).toMatchObject({ label: "Bride's Family" });
+
+    // Validation bounds & duplicates
+    expect(
+      (await t.send('PATCH', `/api/admin/tables/${first.id}`, { body: { label: '   ' }, cookie })).status,
+    ).toBe(400);
+    expect(
+      (await t.send('PATCH', `/api/admin/tables/${first.id}`, { body: { label: 'x'.repeat(41) }, cookie })).status,
+    ).toBe(400);
+    const dup = await t.send('PATCH', `/api/admin/tables/${second.id}`, {
+      body: { label: "bride's family" },
+      cookie,
+    });
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toMatchObject({ error: 'duplicate_table_label' });
+    expect((await t.send('PATCH', '/api/admin/tables/999', { body: { label: 'VIP' }, cookie })).status).toBe(404);
+    expect((await t.send('PATCH', '/api/admin/tables/abc', { body: { label: 'VIP' }, cookie })).status).toBe(404);
   });
 });

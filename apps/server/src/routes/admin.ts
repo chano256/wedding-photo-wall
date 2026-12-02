@@ -5,10 +5,13 @@ import {
   featuredInitSchema,
   MEDIA_STATUSES,
   settingsPatchSchema,
+  tableRenameSchema,
   type AdminDisplayState,
   type AdminMediaItem,
   type AdminMediaList,
   type AdminSession,
+  type AdminTable,
+  type AdminTableList,
   type BulkModerationResult,
   type MediaStatus,
   type ModerationAction,
@@ -32,6 +35,7 @@ import type { Logger } from '../logger';
 import { FailureLimiter } from '../rate-limit';
 import { readSettings, writeSettings } from '../settings';
 import type { Storage } from '../storage';
+import { listTables } from '../tables';
 import { completeUploadedMedia, rawObjectKey, type CompletableMediaRow } from '../upload-complete';
 
 export interface AdminDeps {
@@ -45,6 +49,8 @@ export interface AdminDeps {
   publicStoragePort?: number;
   /** What the venue screens are showing (shared with the public display routes). */
   displayState?: DisplayState;
+  /** Optional separate passcode required before uploading featured (no-approval) media. */
+  featuredPasscode?: string;
 }
 
 // 5 wrong passcodes within 10 minutes lock login for one minute. Short on purpose: anyone who can
@@ -108,9 +114,11 @@ export function adminRoutes({
   newMediaId: makeId,
   publicStoragePort,
   displayState = new DisplayState(),
+  featuredPasscode,
 }: AdminDeps) {
   const makeMediaId = makeId ?? (() => newMediaId(now()));
   const app = new Hono();
+  const featuredPasscodeRequired = Boolean(featuredPasscode);
 
   app.use('*', async (c, next) => {
     await next();
@@ -119,7 +127,13 @@ export function adminRoutes({
 
   // Secure by default: with no credentials configured there is no admin at all.
   if (!admin.enabled) {
-    app.get('/session', (c) => c.json<AdminSession>({ enabled: false, authenticated: false }));
+    app.get('/session', (c) =>
+      c.json<AdminSession>({
+        enabled: false,
+        authenticated: false,
+        ...(featuredPasscodeRequired ? { featuredPasscodeRequired: true } : {}),
+      }),
+    );
     app.all('*', (c) =>
       fail(c, 503, 'admin_disabled', 'The admin area is not configured. Set ADMIN_PASSCODE.'),
     );
@@ -143,7 +157,13 @@ export function adminRoutes({
     await next();
   };
 
-  app.get('/session', (c) => c.json<AdminSession>({ enabled: true, authenticated: isAuthenticated(c) }));
+  app.get('/session', (c) =>
+    c.json<AdminSession>({
+      enabled: true,
+      authenticated: isAuthenticated(c),
+      ...(featuredPasscodeRequired ? { featuredPasscodeRequired: true } : {}),
+    }),
+  );
 
   app.post(
     '/login',
@@ -188,8 +208,18 @@ export function adminRoutes({
   });
 
   // Everything below needs a valid session.
-  for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*'])
+  for (const path of ['/media', '/media/*', '/featured', '/featured/*', '/settings', '/display', '/display/*', '/tables', '/tables/*'])
     app.use(path, requireAdmin, requireJson);
+
+  const checkFeaturedPasscode = (c: Context) => {
+    if (!featuredPasscode) return null;
+    const supplied = c.req.header('x-featured-passcode') ?? '';
+    if (!supplied || !safeEqual(supplied, featuredPasscode)) {
+      logger.warn('featured upload refused: invalid or missing featured passcode');
+      return fail(c, 403, 'featured_passcode_required', 'Enter the featured upload passcode to upload curated media.');
+    }
+    return null;
+  };
 
   const toItem = async (r: MediaRow, publicEndpoint: string | undefined): Promise<AdminMediaItem> => ({
     id: r.id,
@@ -318,6 +348,8 @@ export function adminRoutes({
     '/featured/init',
     bodyLimit({ maxSize: 4 * 1024, onError: (c) => fail(c, 413, 'payload_too_large', 'That request was too large.') }),
     async (c) => {
+      const denied = checkFeaturedPasscode(c);
+      if (denied) return denied;
       const body = await readJson(c);
       if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
       const parsed = featuredInitSchema.safeParse(body.value);
@@ -358,6 +390,8 @@ export function adminRoutes({
   );
 
   app.post('/featured/:id/complete', async (c) => {
+    const denied = checkFeaturedPasscode(c);
+    if (denied) return denied;
     const id = c.req.param('id');
     const row = MEDIA_ID_PATTERN.test(id)
       ? (db
@@ -416,6 +450,37 @@ export function adminRoutes({
     const updated = writeSettings(db, parsed.data, now());
     logger.info({ changes: parsed.data }, 'settings changed');
     return c.json(updated);
+  });
+
+  /* -------------------------------- tables -------------------------------- */
+
+  app.get('/tables', (c) => c.json<AdminTableList>({ tables: listTables(db) }));
+
+  app.patch('/tables/:id', async (c) => {
+    const idParam = c.req.param('id');
+    const id = /^\d+$/.test(idParam) ? Number(idParam) : NaN;
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return fail(c, 404, 'not_found', 'We could not find that table.');
+    }
+
+    const body = await readJson(c);
+    if (!body.ok) return fail(c, 400, 'invalid_json', 'The request body must be valid JSON.');
+    const parsed = tableRenameSchema.safeParse(body.value);
+    if (!parsed.success) return invalid(c, parsed.error);
+
+    const existing = db.prepare('SELECT id, code, label FROM seating_tables WHERE id = ?').get(id) as AdminTable | undefined;
+    if (!existing) return fail(c, 404, 'not_found', 'We could not find that table.');
+
+    const duplicate = db
+      .prepare('SELECT id FROM seating_tables WHERE LOWER(label) = LOWER(?) AND id != ?')
+      .get(parsed.data.label, id) as { id: number } | undefined;
+    if (duplicate) {
+      return fail(c, 409, 'duplicate_table_label', 'Another table already uses that name.');
+    }
+
+    db.prepare('UPDATE seating_tables SET label = ? WHERE id = ?').run(parsed.data.label, id);
+    logger.info({ tableId: id, code: existing.code, label: parsed.data.label }, 'table renamed');
+    return c.json<AdminTable>({ id, code: existing.code, label: parsed.data.label });
   });
 
   return app;

@@ -78,6 +78,20 @@ export const adminLoginSchema = z.object({
 export const moderationActionSchema = z.enum(['approve', 'hide']);
 export type ModerationAction = z.infer<typeof moderationActionSchema>;
 
+export const tableRenameSchema = z
+  .object({
+    label: z
+      .string()
+      .trim()
+      .min(1, 'Table name cannot be empty')
+      .max(
+        LIMITS.maxTableLabelLength,
+        `Table name is too long (max ${LIMITS.maxTableLabelLength} characters)`,
+      ),
+  })
+  .strict();
+export type TableRename = z.infer<typeof tableRenameSchema>;
+
 export const bulkModerationSchema = z.object({
   ids: z.array(mediaId).min(1).max(200),
   action: moderationActionSchema,

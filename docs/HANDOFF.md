@@ -2,7 +2,10 @@
 
 See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review):** one README (e2e docs merged in); **Hide-only**: Reject/Delete/Delete-all removed from API, UI, shared schema and tests (Hide works from pending and approved, Approve from pending and hidden; nothing is deleted, files stay in storage; the `rejected` status remains only for uploads that fail server verification). The e2e admin section was rewritten for this but **not re-run** (needs Chromium/Pillow/ffmpeg). **Docker & RustFS + real iPhone verified:** `docker-compose.yml` + `docker-compose.dev.yml` runs `storage` (`rustfs/rustfs:latest`) and `app` (healthy on `:3000`), and real-iPhone LAN upload -> `/admin` approve -> `/display` playback is verified. **CI added (`.github/workflows/ci.yml`, never run yet: first push will show whether the `e2e` and `docker-build` jobs need tweaks).** Older paragraphs below that mention Reject/Delete describe the previous behaviour.
 
-## Pre-Deploy Polish (Section 12a): DONE
+## Pre-Deploy Polish (Section 12a) + Admin Guards: DONE
+- **Featured upload passcode & admin table renaming (`packages/shared`, `apps/server/src/routes/admin.ts`, `apps/web/src/views/AdminView.vue`):**
+  - Added optional `FEATURED_PASSCODE` (`allanandvaline-vip` in `.env` / `.env.example`): when set, `POST /api/admin/featured/init` and `/complete` require a matching `X-Featured-Passcode` header (`403` otherwise) while keeping multi-file batch uploads enabled in `/admin`.
+  - Added `GET /api/admin/tables` and `PATCH /api/admin/tables/:id` (`maxTableLabelLength = 40`, case-insensitive duplicate guard, printed `code` never changes) and the collapsible **Tables & QR links** panel in `/admin`.
 - **Fairer upload cap (`apps/server/src/config.ts`, `apps/server/src/routes/uploads.ts`, `apps/server/src/app.ts`):**
   - Default per-device cap lowered to **4 uploads per 10 minutes** (`UPLOAD_MAX_PER_DEVICE=4`, `UPLOAD_WINDOW_MINUTES=10`, no lifetime device cap). CI `e2e` overrides `UPLOAD_MAX_PER_DEVICE=20`.
 - **Fair guest playback interleaving & metadata (`packages/shared/src/api.ts`, `apps/server/src/routes/display.ts`):**
@@ -11,8 +14,8 @@ See `docs/PLAN.md` for decisions. **Phase 0 done (staged, awaiting owner review)
   - Overlapping cross-fade (zero black dip), blurred ambient backdrop behind portrait photos, gentle Ken Burns slow zoom, glassmorphic `tableLabel` + caption pill, and a 10-second Polaroid stack collage of 6–8 cached photos every 20 slides (`COLLAGE_EVERY_N = 20`) with a *"memories shared"* counter.
 - **Offline keepsake gallery (`apps/server/src/export.ts`, `apps/server/src/scripts/export-media.ts`):**
   - `exportMedia` now writes a self-contained offline `index.html` (`galleryHtmlPath`) alongside `originals/`, `manifest.json`, `manifest.csv`, and `wedding.db`, featuring table/kind filters, search, and a keyboard-navigable lightbox.
-- **Verified (351 total tests passing across workspace + k6 load pass):**
-  - `pnpm check` -> passed (`packages/shared`: 12 tests, `apps/server`: 245 tests across 24 files, `apps/web`: 94 tests across 7 files; typecheck + builds green).
+- **Verified (354 total tests passing across workspace + k6 load pass):**
+  - `pnpm check` -> passed (`packages/shared`: 12 tests, `apps/server`: 247 tests across 24 files, `apps/web`: 95 tests across 7 files; typecheck + builds green).
   - `pnpm test:load` -> `801/801` checks passed, `0.00%` failed HTTP requests (`0/1,735`), `upload_e2e_ms` p95 `73.04 ms`, `playlist_update_ms` p95 `24.09 ms`, Server RSS peak `179.4 MB`.
   - `git diff -- apps/server/src/admin/config.ts` -> empty (untouched).
 

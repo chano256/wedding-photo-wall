@@ -17,7 +17,9 @@ import type { Storage } from './storage';
 
 export interface AppDeps {
   config: Pick<Config, 'WEB_DIST_DIR' | 'APP_VERSION'> &
-    Partial<Pick<Config, 'TRUST_PROXY' | 'UPLOAD_MAX_PER_DEVICE' | 'UPLOAD_WINDOW_MINUTES'>>;
+    Partial<
+      Pick<Config, 'TRUST_PROXY' | 'UPLOAD_MAX_PER_DEVICE' | 'UPLOAD_WINDOW_MINUTES' | 'FEATURED_PASSCODE'>
+    >;
   db: DB;
   storage: Storage;
   logger: Logger;
@@ -77,7 +79,19 @@ export function createApp({
   app.route('/api/tables', tableRoutes({ db, newDeviceId: uploads?.newDeviceId }));
   const displayState = new DisplayState();
   app.route('/api/display', displayRoutes({ db, storage, state: displayState, now: clock, publicStoragePort }));
-  app.route('/api/admin', adminRoutes({ db, storage, logger, admin, now: clock, publicStoragePort, displayState }));
+  app.route(
+    '/api/admin',
+    adminRoutes({
+      db,
+      storage,
+      logger,
+      admin,
+      now: clock,
+      publicStoragePort,
+      displayState,
+      featuredPasscode: config.FEATURED_PASSCODE,
+    }),
+  );
   const configuredLimits: UploadLimits = {
     ...DEFAULT_UPLOAD_LIMITS,
     perDevice: {
